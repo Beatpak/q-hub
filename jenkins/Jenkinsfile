@@ -1,0 +1,83 @@
+// Q-hub 실행(기능 3) 연동용 파라미터화 Job 템플릿.
+// 파라미터: RUN_ID, FRAMEWORK(playwright-pytest|maestro), SCOPE(json), BASE_URL, ENV(json)
+// 참고: 저장소 루트 PROJECT_OVERVIEW.md 5장 (Jenkins 담당자 요청사항)
+
+pipeline {
+    agent any
+
+    parameters {
+        string(name: 'RUN_ID', description: 'Q-hub 실행 식별자')
+        choice(name: 'FRAMEWORK', choices: ['playwright-pytest', 'maestro'], description: '실행할 자동화 종류')
+        text(name: 'SCOPE', defaultValue: '{}', description: '실행 범위 JSON: {"set_ids":[],"test_case_ids":[],"tags":[]}')
+        string(name: 'BASE_URL', description: '테스트 대상 환경 URL')
+        text(name: 'ENV', defaultValue: '{}', description: '추가 환경변수 JSON')
+    }
+
+    environment {
+        QHUB_API = credentials('qhub-api-url') // 예: http://qhub-api.internal:8000
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Select scope') {
+            steps {
+                sh '''
+                    echo "$SCOPE" > scope.json
+                    echo "$ENV" > env.json
+                    cat scope.json
+                '''
+            }
+        }
+
+        stage('Run: playwright-pytest') {
+            when { expression { params.FRAMEWORK == 'playwright-pytest' } }
+            steps {
+                sh '''
+                    cd automation/playwright
+                    pip install -r requirements.txt
+                    QHUB_BASE_URL="$BASE_URL" python3 ../../jenkins/select_tests.py --framework playwright-pytest --scope ../../scope.json > selected_tests.txt
+                    pytest $(cat selected_tests.txt) --junitxml=../../report.xml || true
+                '''
+            }
+        }
+
+        stage('Run: maestro') {
+            when { expression { params.FRAMEWORK == 'maestro' } }
+            steps {
+                sh '''
+                    cd automation/maestro
+                    python3 ../../jenkins/select_tests.py --framework maestro --scope ../../scope.json > selected_flows.txt
+                    maestro test $(cat selected_flows.txt) --format junit --output ../../report.xml || true
+                '''
+            }
+        }
+
+        stage('Archive & Callback') {
+            steps {
+                sh '''#!/bin/bash
+                    set -e
+                    python3 jenkins/build_result_summary.py \
+                        --run-id "$RUN_ID" \
+                        --junit report.xml \
+                        --screenshots-dir automation/artifacts/screenshots \
+                        --out result_summary.json
+
+                    # summary는 JSON 문자열 필드로, 실패 스크린샷은 파일 파트로 함께 전송한다.
+                    CURL_ARGS=(-sf -X POST "$QHUB_API/runs/$RUN_ID/callback" -F "summary=<result_summary.json;type=application/json")
+                    shopt -s nullglob
+                    for f in automation/artifacts/screenshots/*.png; do
+                        CURL_ARGS+=(-F "screenshots=@${f}")
+                    done
+                    curl "${CURL_ARGS[@]}" || echo "콜백 실패 - Q-hub가 폴링으로 회수합니다"
+                '''
+                junit allowEmptyResults: true, testResults: 'report.xml'
+                archiveArtifacts artifacts: 'report.xml, automation/artifacts/screenshots/**', allowEmptyArchive: true
+            }
+        }
+    }
+}

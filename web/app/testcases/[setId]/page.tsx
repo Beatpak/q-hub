@@ -1,0 +1,208 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { API_BASE_URL } from "@/lib/api";
+
+type TestCase = {
+  id: string;
+  no: number;
+  title: string;
+  depth1: string | null;
+  depth2: string | null;
+  depth3: string | null;
+  precondition: string | null;
+  steps: string | null;
+  expected: string | null;
+  notes: string | null;
+  is_automated: boolean;
+  framework: string | null;
+};
+
+type TestCaseSetDetail = {
+  id: string;
+  name: string;
+  source_figma_url: string | null;
+  filename: string;
+  test_case_count: number;
+  test_cases: TestCase[];
+};
+
+function Cell({ value }: { value: string | null }) {
+  if (!value) return <span className="text-[var(--muted)]">-</span>;
+  return <div className="whitespace-pre-wrap">{value}</div>;
+}
+
+export default function TestCaseSetDetailPage({ params }: { params: { setId: string } }) {
+  const [data, setData] = useState<TestCaseSetDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [filters, setFilters] = useState({ depth1: "", depth2: "", depth3: "" });
+
+  useEffect(() => {
+    async function load() {
+      setLoading(true);
+      try {
+        const res = await fetch(`${API_BASE_URL}/testcases/sets/${params.setId}`, { cache: "no-store" });
+        if (!res.ok) throw new Error("상세 정보를 불러오지 못했습니다.");
+        setData(await res.json());
+        setError(null);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "알 수 없는 오류");
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, [params.setId]);
+
+  const depth1Options = useMemo(
+    () => Array.from(new Set((data?.test_cases ?? []).map((tc) => tc.depth1).filter(Boolean))) as string[],
+    [data]
+  );
+  const depth2Options = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (data?.test_cases ?? [])
+            .filter((tc) => !filters.depth1 || tc.depth1 === filters.depth1)
+            .map((tc) => tc.depth2)
+            .filter(Boolean)
+        )
+      ) as string[],
+    [data, filters.depth1]
+  );
+  const depth3Options = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (data?.test_cases ?? [])
+            .filter((tc) => !filters.depth2 || tc.depth2 === filters.depth2)
+            .map((tc) => tc.depth3)
+            .filter(Boolean)
+        )
+      ) as string[],
+    [data, filters.depth2]
+  );
+
+  const filtered = useMemo(() => {
+    if (!data) return [];
+    return data.test_cases.filter(
+      (tc) =>
+        (!filters.depth1 || tc.depth1 === filters.depth1) &&
+        (!filters.depth2 || tc.depth2 === filters.depth2) &&
+        (!filters.depth3 || tc.depth3 === filters.depth3)
+    );
+  }, [data, filters]);
+
+  if (loading) return <p className="text-[var(--muted)]">불러오는 중...</p>;
+  if (error) return <p className="text-red-600">{error}</p>;
+  if (!data) return null;
+
+  return (
+    <div>
+      <div className="mb-4">
+        <Link href="/testcases" className="text-sm text-blue-600 hover:underline dark:text-blue-400">
+          ← 테스트케이스 목록
+        </Link>
+        <h1 className="mt-1 text-2xl font-semibold">{data.name}</h1>
+        <p className="text-sm text-[var(--muted)]">
+          {data.filename} · 총 {data.test_case_count}건
+          {data.source_figma_url && (
+            <>
+              {" · "}
+              <a href={data.source_figma_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline dark:text-blue-400">
+                Figma 원본
+              </a>
+            </>
+          )}
+        </p>
+      </div>
+
+      <div className="mb-4 flex flex-wrap gap-2">
+        <select
+          className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm"
+          value={filters.depth1}
+          onChange={(e) => setFilters({ depth1: e.target.value, depth2: "", depth3: "" })}
+        >
+          <option value="">1Depth 전체</option>
+          {depth1Options.map((o) => (
+            <option key={o} value={o}>{o}</option>
+          ))}
+        </select>
+        <select
+          className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm"
+          value={filters.depth2}
+          onChange={(e) => setFilters((f) => ({ ...f, depth2: e.target.value, depth3: "" }))}
+        >
+          <option value="">2Depth 전체</option>
+          {depth2Options.map((o) => (
+            <option key={o} value={o}>{o}</option>
+          ))}
+        </select>
+        <select
+          className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm"
+          value={filters.depth3}
+          onChange={(e) => setFilters((f) => ({ ...f, depth3: e.target.value }))}
+        >
+          <option value="">3Depth 전체</option>
+          {depth3Options.map((o) => (
+            <option key={o} value={o}>{o}</option>
+          ))}
+        </select>
+        <span className="ml-auto self-center text-sm text-[var(--muted)]">{filtered.length}건 표시</span>
+      </div>
+
+      <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
+        <table className="w-full min-w-[1100px] table-fixed text-sm">
+          <colgroup>
+            <col className="w-12" />
+            <col className="w-56" />
+            <col className="w-28" />
+            <col className="w-28" />
+            <col className="w-28" />
+            <col className="w-56" />
+            <col className="w-56" />
+            <col className="w-56" />
+            <col className="w-32" />
+          </colgroup>
+          <thead className="bg-[var(--surface)] text-left text-[var(--muted)]">
+            <tr>
+              <th className="px-3 py-2 font-medium">No.</th>
+              <th className="px-3 py-2 font-medium">제목</th>
+              <th className="px-3 py-2 font-medium">1Depth</th>
+              <th className="px-3 py-2 font-medium">2Depth</th>
+              <th className="px-3 py-2 font-medium">3Depth</th>
+              <th className="px-3 py-2 font-medium">사전조건</th>
+              <th className="px-3 py-2 font-medium">절차</th>
+              <th className="px-3 py-2 font-medium">예상결과</th>
+              <th className="px-3 py-2 font-medium">비고</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((tc) => (
+              <tr key={tc.id} className="border-t border-[var(--border)] align-top hover:bg-[var(--surface)]">
+                <td className="px-3 py-2">{tc.no}</td>
+                <td className="px-3 py-2 font-medium">
+                  {tc.title}
+                  {tc.is_automated && (
+                    <span className="ml-1 rounded bg-green-500/10 px-1.5 py-0.5 text-xs text-green-600 dark:text-green-400">
+                      {tc.framework ?? "자동화"}
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 py-2"><Cell value={tc.depth1} /></td>
+                <td className="px-3 py-2"><Cell value={tc.depth2} /></td>
+                <td className="px-3 py-2"><Cell value={tc.depth3} /></td>
+                <td className="px-3 py-2"><Cell value={tc.precondition} /></td>
+                <td className="px-3 py-2"><Cell value={tc.steps} /></td>
+                <td className="px-3 py-2"><Cell value={tc.expected} /></td>
+                <td className="px-3 py-2"><Cell value={tc.notes} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,37 @@
+import datetime
+import uuid
+
+from pydantic import BaseModel, ConfigDict
+
+
+class TestCaseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    no: int
+    title: str
+    depth1: str | None
+    depth2: str | None
+    depth3: str | None
+    precondition: str | None
+    steps: str | None
+    expected: str | None
+    notes: str | None
+    is_automated: bool
+    framework: str | None
+
+
+class TestCaseSetOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    source_figma_url: str | None
+    filename: str
+    uploaded_by: str | None
+    created_at: datetime.datetime
+    test_case_count: int = 0
+
+
+class TestCaseSetDetailOut(TestCaseSetOut):
+    test_cases: list[TestCaseOut]
