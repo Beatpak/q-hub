@@ -3,23 +3,25 @@ import io
 import urllib.parse
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from db import get_db
+from db import SessionLocal, get_db
 from models import TestCase, TestCaseSet
 from schemas.testcase import (
     TcGenerateIn,
-    TcGenerateOut,
+    TcGenerateJobOut,
     TestCaseOut,
     TestCaseSetDetailOut,
     TestCaseSetOut,
     TestCaseUpdateIn,
 )
+from services import tc_jobs
 from services.csv_parser import CsvParseError, parse_tc_csv
 from services.tc_generator import TcGenerationError, generate_tc_csv
+from services.tc_jobs import JobConflictError
 
 router = APIRouter(prefix="/testcases", tags=["testcases"])
 
@@ -88,33 +90,81 @@ def _save_parsed_set(db: Session, *, name, filename, parsed, uploaded_by, source
     )
 
 
-@router.post("/generate", response_model=TcGenerateOut)
-def generate_test_cases(payload: TcGenerateIn, db: Session = Depends(get_db)):
+def _job_out(job: tc_jobs.TcJob) -> TcGenerateJobOut:
+    return TcGenerateJobOut(
+        job_id=job.id,
+        status=job.status,
+        feature_name=job.feature_name,
+        error=job.error,
+        set_id=job.set_id,
+        test_case_count=job.test_case_count,
+    )
+
+
+def _run_tc_generation(
+    job_id: str,
+    feature_name: str,
+    requirement_text: str,
+    figma_url: str | None,
+    created_by: str | None,
+):
+    try:
+        generated = generate_tc_csv(feature_name, requirement_text, figma_url)
+        try:
+            parsed = parse_tc_csv(generated.csv_text.encode("utf-8"))
+        except CsvParseError as e:
+            raise TcGenerationError(f"생성된 CSV 파싱에 실패했습니다: {e}")
+
+        db = SessionLocal()
+        try:
+            tc_set = _save_parsed_set(
+                db,
+                name=feature_name,
+                filename=f"{feature_name}_TC.csv",
+                parsed=parsed,
+                uploaded_by=created_by,
+                source_figma_url=figma_url,
+            )
+        finally:
+            db.close()
+        tc_jobs.finish_job(job_id, set_id=str(tc_set.id), test_case_count=tc_set.test_case_count)
+    except TcGenerationError as e:
+        tc_jobs.fail_job(job_id, str(e))
+    except Exception as e:  # noqa: BLE001 - 백그라운드 잡이 조용히 죽지 않도록
+        tc_jobs.fail_job(job_id, f"TC 생성 중 오류가 발생했습니다: {e}")
+
+
+@router.post("/generate", response_model=TcGenerateJobOut, status_code=202)
+def generate_test_cases(payload: TcGenerateIn, background_tasks: BackgroundTasks):
     feature_name = payload.feature_name.strip()
     if not feature_name:
         raise HTTPException(status_code=400, detail="기능명을 입력해주세요.")
     if not payload.requirement_text.strip():
         raise HTTPException(status_code=400, detail="요구사항을 입력해주세요.")
 
+    requester = (payload.requester_id or payload.created_by or "anonymous").strip() or "anonymous"
     try:
-        generated = generate_tc_csv(feature_name, payload.requirement_text, payload.figma_url)
-    except TcGenerationError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        job = tc_jobs.start_job(requester, feature_name)
+    except JobConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
-    try:
-        parsed = parse_tc_csv(generated.csv_text.encode("utf-8"))
-    except CsvParseError as e:
-        raise HTTPException(status_code=502, detail=f"생성된 CSV 파싱에 실패했습니다: {e}")
-
-    tc_set = _save_parsed_set(
-        db,
-        name=feature_name,
-        filename=f"{feature_name}_TC.csv",
-        parsed=parsed,
-        uploaded_by=payload.created_by,
-        source_figma_url=payload.figma_url,
+    background_tasks.add_task(
+        _run_tc_generation,
+        job.id,
+        feature_name,
+        payload.requirement_text,
+        payload.figma_url,
+        payload.created_by,
     )
-    return TcGenerateOut(set=tc_set, questions_md=generated.questions_md)
+    return _job_out(job)
+
+
+@router.get("/generate/jobs/{job_id}", response_model=TcGenerateJobOut)
+def get_generation_job(job_id: str):
+    job = tc_jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="생성 작업을 찾을 수 없습니다.")
+    return _job_out(job)
 
 
 @router.get("/sets", response_model=list[TestCaseSetOut])

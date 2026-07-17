@@ -53,8 +53,13 @@ class TcGenerateIn(BaseModel):
     requirement_text: str
     figma_url: str | None = None
     created_by: str | None = None
+    requester_id: str | None = None
 
 
-class TcGenerateOut(BaseModel):
-    set: TestCaseSetOut
-    questions_md: str | None
+class TcGenerateJobOut(BaseModel):
+    job_id: str
+    status: str
+    feature_name: str
+    error: str | None = None
+    set_id: str | None = None
+    test_case_count: int | None = None

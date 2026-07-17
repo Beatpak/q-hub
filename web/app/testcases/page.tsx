@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE_URL } from "@/lib/api";
 
 type TestCaseSet = {
@@ -13,6 +13,33 @@ type TestCaseSet = {
   created_at: string;
   test_case_count: number;
 };
+
+type GenerateJob = {
+  job_id: string;
+  status: "running" | "done" | "failed";
+  feature_name: string;
+  error: string | null;
+  set_id: string | null;
+  test_case_count: number | null;
+};
+
+type Toast = {
+  id: number;
+  kind: "info" | "success" | "error";
+  text: string;
+};
+
+const JOB_STORAGE_KEY = "qhub-tc-generate-job";
+const REQUESTER_STORAGE_KEY = "qhub-requester-id";
+
+function getRequesterId(): string {
+  let id = localStorage.getItem(REQUESTER_STORAGE_KEY);
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem(REQUESTER_STORAGE_KEY, id);
+  }
+  return id;
+}
 
 export default function TestCasesPage() {
   const [sets, setSets] = useState<TestCaseSet[]>([]);
@@ -28,7 +55,9 @@ export default function TestCasesPage() {
   const [genFigmaUrl, setGenFigmaUrl] = useState("");
   const [genRequirement, setGenRequirement] = useState("");
   const [genError, setGenError] = useState<string | null>(null);
-  const [questionsMd, setQuestionsMd] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const toastIdRef = useRef(0);
 
   async function loadSets() {
     setLoading(true);
@@ -44,8 +73,66 @@ export default function TestCasesPage() {
     }
   }
 
+  const pushToast = useCallback((kind: Toast["kind"], text: string, autoDismissMs?: number) => {
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev, { id, kind, text }]);
+    if (autoDismissMs) {
+      setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), autoDismissMs);
+    }
+  }, []);
+
+  const dismissToast = (id: number) => setToasts((prev) => prev.filter((t) => t.id !== id));
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    localStorage.removeItem(JOB_STORAGE_KEY);
+  }, []);
+
+  const startPolling = useCallback(
+    (jobId: string) => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      localStorage.setItem(JOB_STORAGE_KEY, jobId);
+
+      const poll = async () => {
+        try {
+          const res = await fetch(`${API_BASE_URL}/testcases/generate/jobs/${jobId}`, { cache: "no-store" });
+          if (res.status === 404) {
+            // API 재시작 등으로 잡이 사라진 경우
+            stopPolling();
+            return;
+          }
+          if (!res.ok) return;
+          const job: GenerateJob = await res.json();
+          if (job.status === "done") {
+            stopPolling();
+            pushToast("success", `'${job.feature_name}' TC ${job.test_case_count}건 생성이 완료됐어요.`, 8000);
+            await loadSets();
+          } else if (job.status === "failed") {
+            stopPolling();
+            pushToast("error", job.error ?? "TC 생성에 실패했습니다.");
+          }
+        } catch {
+          // 네트워크 일시 오류는 다음 폴링에서 재시도
+        }
+      };
+
+      poll();
+      pollTimerRef.current = setInterval(poll, 4000);
+    },
+    [pushToast, stopPolling]
+  );
+
   useEffect(() => {
     loadSets();
+    const activeJob = localStorage.getItem(JOB_STORAGE_KEY);
+    if (activeJob) startPolling(activeJob);
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const query = search.trim().toLowerCase();
@@ -90,21 +177,22 @@ export default function TestCasesPage() {
           feature_name: genFeatureName,
           requirement_text: genRequirement,
           figma_url: genFigmaUrl.trim() || null,
+          requester_id: getRequesterId(),
         }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail ?? "TC 생성에 실패했습니다.");
+        throw new Error(body.detail ?? "TC 생성 요청에 실패했습니다.");
       }
-      const body = await res.json();
-      setQuestionsMd(body.questions_md ?? null);
+      const job: GenerateJob = await res.json();
       setShowGenerate(false);
       setGenFeatureName("");
       setGenFigmaUrl("");
       setGenRequirement("");
-      await loadSets();
+      pushToast("info", "TC 작성엔 시간이 걸릴 수 있어요. 완료되면 알려드릴게요.", 6000);
+      startPolling(job.job_id);
     } catch (err) {
-      setGenError(err instanceof Error ? err.message : "TC 생성 중 오류가 발생했습니다.");
+      setGenError(err instanceof Error ? err.message : "TC 생성 요청 중 오류가 발생했습니다.");
     } finally {
       setGenerating(false);
     }
@@ -135,23 +223,6 @@ export default function TestCasesPage() {
         </div>
       </div>
 
-      {questionsMd && (
-        <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm dark:border-amber-900 dark:bg-amber-950">
-          <div className="mb-1 flex items-center justify-between">
-            <span className="font-medium text-amber-800 dark:text-amber-300">
-              생성 중 확인이 필요한 질문이 있습니다
-            </span>
-            <button
-              onClick={() => setQuestionsMd(null)}
-              className="text-xs text-amber-700 hover:underline dark:text-amber-400"
-            >
-              닫기
-            </button>
-          </div>
-          <pre className="whitespace-pre-wrap font-sans text-amber-900 dark:text-amber-200">{questionsMd}</pre>
-        </div>
-      )}
-
       {showGenerate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
@@ -164,7 +235,7 @@ export default function TestCasesPage() {
             </p>
 
             {genError && (
-              <div className="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+              <div className="mb-3 max-h-60 overflow-y-auto whitespace-pre-wrap rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
                 {genError}
               </div>
             )}
@@ -222,7 +293,7 @@ export default function TestCasesPage() {
                 disabled={generating}
                 className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
               >
-                {generating ? "생성 중... (최대 1~2분)" : "생성"}
+                {generating ? "요청 중..." : "생성"}
               </button>
             </div>
           </form>
@@ -299,6 +370,32 @@ export default function TestCasesPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {toasts.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`flex items-start justify-between gap-3 rounded-md border px-4 py-3 text-sm shadow-lg ${
+                t.kind === "success"
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300"
+                  : t.kind === "error"
+                    ? "border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+                    : "border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-300"
+              }`}
+            >
+              <span className="max-h-48 overflow-y-auto whitespace-pre-wrap">{t.text}</span>
+              <button
+                onClick={() => dismissToast(t.id)}
+                className="shrink-0 text-xs opacity-60 hover:opacity-100"
+                aria-label="닫기"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>

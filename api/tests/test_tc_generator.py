@@ -25,9 +25,35 @@ def test_parse_llm_output_without_questions():
     assert result.questions_md is None
 
 
+def test_parse_llm_output_plain_fence_with_header():
+    text = '```\n"No.","제목","1Depth","2Depth","3Depth","사전조건","절차","예상결과","비고"\n"1","t",,,,,,,\n```\n'
+    result = parse_llm_output(text)
+    assert result.csv_text.startswith('"No.","제목"')
+
+
+def test_parse_llm_output_unclosed_fence():
+    text = '```csv\n"No.","제목"\n"1","t"'
+    result = parse_llm_output(text)
+    assert '"1","t"' in result.csv_text
+
+
+def test_parse_llm_output_no_fence_at_all():
+    text = '설명입니다.\n"No.","제목"\n"1","t"\n'
+    result = parse_llm_output(text)
+    assert result.csv_text.startswith('"No.","제목"')
+
+
 def test_parse_llm_output_missing_csv_raises():
     with pytest.raises(TcGenerationError):
         parse_llm_output("CSV 없이 설명만 있는 응답")
+
+
+def test_parse_llm_output_questions_only_surfaces_questions():
+    text = "```questions\n# 확인 질문\n1. 헤더 구성요소는?\n```\n"
+    with pytest.raises(TcGenerationError) as exc:
+        parse_llm_output(text)
+    assert "확인 질문" in str(exc.value)
+    assert "헤더 구성요소는?" in str(exc.value)
 
 
 def test_load_skill_md_bundled_copy():
