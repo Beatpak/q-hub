@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://qhub:qhub@localhost:5432/qhub"
     artifacts_dir: str = "./artifacts"
     anthropic_api_key: str | None = None
+    tc_skill_path: str = "./skills/qa-testcase-writer/SKILL.md"
+    tc_generation_model: str = "claude-opus-4-8"
 
     jenkins_url: str | None = None
     jenkins_user: str | None = None

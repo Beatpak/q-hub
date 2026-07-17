@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 
 from db import get_db
 from models import TestCase, TestCaseSet
-from schemas.testcase import TestCaseOut, TestCaseSetDetailOut, TestCaseSetOut
+from schemas.testcase import TcGenerateIn, TcGenerateOut, TestCaseOut, TestCaseSetDetailOut, TestCaseSetOut
 from services.csv_parser import CsvParseError, parse_tc_csv
+from services.tc_generator import TcGenerationError, generate_tc_csv
 
 router = APIRouter(prefix="/testcases", tags=["testcases"])
 
@@ -33,10 +34,20 @@ async def upload_test_case_csv(
     except CsvParseError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
-    tc_set = TestCaseSet(
+    return _save_parsed_set(
+        db,
         name=name or _derive_set_name(file.filename),
-        source_figma_url=parsed.source_figma_url,
         filename=file.filename,
+        parsed=parsed,
+        uploaded_by=uploaded_by,
+    )
+
+
+def _save_parsed_set(db: Session, *, name, filename, parsed, uploaded_by, source_figma_url=None) -> TestCaseSetOut:
+    tc_set = TestCaseSet(
+        name=name,
+        source_figma_url=source_figma_url or parsed.source_figma_url,
+        filename=filename,
         uploaded_by=uploaded_by,
     )
     db.add(tc_set)
@@ -64,6 +75,35 @@ async def upload_test_case_csv(
         **TestCaseSetOut.model_validate(tc_set).model_dump(exclude={"test_case_count"}),
         test_case_count=len(parsed.test_cases),
     )
+
+
+@router.post("/generate", response_model=TcGenerateOut)
+def generate_test_cases(payload: TcGenerateIn, db: Session = Depends(get_db)):
+    feature_name = payload.feature_name.strip()
+    if not feature_name:
+        raise HTTPException(status_code=400, detail="기능명을 입력해주세요.")
+    if not payload.requirement_text.strip():
+        raise HTTPException(status_code=400, detail="요구사항을 입력해주세요.")
+
+    try:
+        generated = generate_tc_csv(feature_name, payload.requirement_text, payload.figma_url)
+    except TcGenerationError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    try:
+        parsed = parse_tc_csv(generated.csv_text.encode("utf-8"))
+    except CsvParseError as e:
+        raise HTTPException(status_code=502, detail=f"생성된 CSV 파싱에 실패했습니다: {e}")
+
+    tc_set = _save_parsed_set(
+        db,
+        name=feature_name,
+        filename=f"{feature_name}_TC.csv",
+        parsed=parsed,
+        uploaded_by=payload.created_by,
+        source_figma_url=payload.figma_url,
+    )
+    return TcGenerateOut(set=tc_set, questions_md=generated.questions_md)
 
 
 @router.get("/sets", response_model=list[TestCaseSetOut])

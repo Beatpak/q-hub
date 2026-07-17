@@ -35,3 +35,15 @@ class TestCaseSetOut(BaseModel):
 
 class TestCaseSetDetailOut(TestCaseSetOut):
     test_cases: list[TestCaseOut]
+
+
+class TcGenerateIn(BaseModel):
+    feature_name: str
+    requirement_text: str
+    figma_url: str | None = None
+    created_by: str | None = None
+
+
+class TcGenerateOut(BaseModel):
+    set: TestCaseSetOut
+    questions_md: str | None
