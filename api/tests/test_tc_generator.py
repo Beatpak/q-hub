@@ -48,12 +48,23 @@ def test_parse_llm_output_missing_csv_raises():
         parse_llm_output("CSV 없이 설명만 있는 응답")
 
 
-def test_parse_llm_output_questions_only_surfaces_questions():
+def test_parse_llm_output_questions_only_without_figma_short_message():
     text = "```questions\n# 확인 질문\n1. 헤더 구성요소는?\n```\n"
     with pytest.raises(TcGenerationError) as exc:
         parse_llm_output(text)
-    assert "확인 질문" in str(exc.value)
-    assert "헤더 구성요소는?" in str(exc.value)
+    msg = str(exc.value)
+    assert "요구사항을 더 자세히 입력" in msg
+    # 질문 전문은 토스트에 노출하지 않는다
+    assert "헤더 구성요소는?" not in msg
+
+
+def test_parse_llm_output_questions_only_with_figma_short_message():
+    text = "```questions\n# 확인 질문\n1. 헤더 구성요소는?\n```\n"
+    with pytest.raises(TcGenerationError) as exc:
+        parse_llm_output(text, has_figma_context=True)
+    msg = str(exc.value)
+    assert "Figma 링크" in msg
+    assert "헤더 구성요소는?" not in msg
 
 
 def test_load_skill_md_bundled_copy():

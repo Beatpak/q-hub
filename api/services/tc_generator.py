@@ -58,15 +58,26 @@ def _build_user_prompt(
     elif figma_url:
         parts.append("(Figma URL 내용은 조회하지 못했다. 아래 요구사항 텍스트만 근거로 사용하라.)")
     parts.append(f"요구사항:\n{requirement_text}")
-    parts.append(
-        "위 요구사항으로 테스트케이스를 작성하라. 출력 형식:\n"
-        "1. 회사 표준 9컬럼 CSV 전체를 ```csv 코드블록 하나에 담아 출력\n"
-        "2. 불명확한 요구사항은 별도 질문 문서 대신, 관련 TC의 비고 컬럼에 "
-        "'확인 필요: ...' 형식으로 간결히 기재하라\n"
-        "3. TC를 하나도 작성할 수 없을 정도로 요구사항이 부족한 경우에만 "
-        "```questions 코드블록에 확인 질문을 출력하라\n"
-        "코드블록 외의 다른 설명은 출력하지 마라."
-    )
+    if figma_text:
+        parts.append(
+            "위 요구사항과 Figma 추출 텍스트로 테스트케이스를 작성하라. 출력 형식:\n"
+            "1. 회사 표준 9컬럼 CSV 전체를 ```csv 코드블록 하나에 담아 출력\n"
+            "2. 확인 질문(```questions 블록)은 절대 출력하지 마라. 요구사항이 불명확해도 "
+            "Figma 추출 텍스트를 근거로 합리적으로 가정해 TC를 반드시 작성하고, "
+            "가정하거나 확인이 필요한 내용은 관련 TC의 비고 컬럼에 "
+            "'확인 필요: ...' 형식으로 간결히 기재하라\n"
+            "코드블록 외의 다른 설명은 출력하지 마라."
+        )
+    else:
+        parts.append(
+            "위 요구사항으로 테스트케이스를 작성하라. 출력 형식:\n"
+            "1. 회사 표준 9컬럼 CSV 전체를 ```csv 코드블록 하나에 담아 출력\n"
+            "2. 불명확한 요구사항은 별도 질문 문서 대신, 관련 TC의 비고 컬럼에 "
+            "'확인 필요: ...' 형식으로 간결히 기재하라\n"
+            "3. TC를 하나도 작성할 수 없을 정도로 요구사항이 부족한 경우에만 "
+            "```questions 코드블록에 확인 질문을 출력하라\n"
+            "코드블록 외의 다른 설명은 출력하지 마라."
+        )
     return "\n\n".join(parts)
 
 
@@ -114,7 +125,7 @@ def generate_tc_csv(feature_name: str, requirement_text: str, figma_url: str | N
         )
 
     text = "".join(block.text for block in resp.content if hasattr(block, "text"))
-    return parse_llm_output(text)
+    return parse_llm_output(text, has_figma_context=figma_text is not None)
 
 
 def _extract_csv(text: str) -> str | None:
@@ -137,17 +148,20 @@ def _extract_csv(text: str) -> str | None:
     return None
 
 
-def parse_llm_output(text: str) -> GeneratedTc:
+def parse_llm_output(text: str, has_figma_context: bool = False) -> GeneratedTc:
     q = _QUESTIONS_BLOCK_RE.search(text)
     questions_md = q.group(1).strip() if q else None
 
     csv_text = _extract_csv(text)
     if csv_text is None:
         if questions_md:
-            # CSV 없이 확인 질문만 반환된 경우: 질문을 그대로 사용자에게 보여준다
+            if has_figma_context:
+                # Figma 컨텍스트가 있으면 질문 없이 TC를 쓰도록 지시했는데도 실패한 예외 상황
+                raise TcGenerationError(
+                    "TC 생성에 실패했습니다. Figma 링크가 올바른 화면을 가리키는지 확인한 뒤 다시 시도해주세요."
+                )
             raise TcGenerationError(
-                "요구사항이 부족해 TC를 생성하지 못했습니다. 아래 확인 질문에 대한 내용을 "
-                "요구사항에 보충한 뒤 다시 시도해주세요.\n\n" + questions_md
+                "요구사항이 부족해 TC를 생성하지 못했습니다. 요구사항을 더 자세히 입력한 뒤 다시 시도해주세요."
             )
         raise TcGenerationError("LLM 응답에서 CSV 코드블록을 찾지 못했습니다. 다시 시도해주세요.")
     csv_text = csv_text.strip() + "\n"
