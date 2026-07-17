@@ -1,12 +1,23 @@
+import csv
+import io
+import urllib.parse
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from db import get_db
 from models import TestCase, TestCaseSet
-from schemas.testcase import TcGenerateIn, TcGenerateOut, TestCaseOut, TestCaseSetDetailOut, TestCaseSetOut
+from schemas.testcase import (
+    TcGenerateIn,
+    TcGenerateOut,
+    TestCaseOut,
+    TestCaseSetDetailOut,
+    TestCaseSetOut,
+    TestCaseUpdateIn,
+)
 from services.csv_parser import CsvParseError, parse_tc_csv
 from services.tc_generator import TcGenerationError, generate_tc_csv
 
@@ -122,6 +133,64 @@ def list_test_case_sets(db: Session = Depends(get_db)):
         )
         for tc_set, count in rows
     ]
+
+
+@router.get("/sets/{set_id}/csv")
+def download_test_case_set_csv(set_id: uuid.UUID, db: Session = Depends(get_db)):
+    tc_set = db.get(TestCaseSet, set_id)
+    if tc_set is None:
+        raise HTTPException(status_code=404, detail="테스트케이스 세트를 찾을 수 없습니다.")
+
+    test_cases = db.execute(
+        select(TestCase).where(TestCase.set_id == set_id).order_by(TestCase.no)
+    ).scalars().all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, quoting=csv.QUOTE_ALL)
+    writer.writerow(["No.", "제목", "1Depth", "2Depth", "3Depth", "사전조건", "절차", "예상결과", "비고"])
+    for tc in test_cases:
+        writer.writerow([
+            tc.no,
+            tc.title,
+            tc.depth1 or "",
+            tc.depth2 or "",
+            tc.depth3 or "",
+            tc.precondition or "",
+            tc.steps or "",
+            tc.expected or "",
+            tc.notes or "",
+        ])
+
+    filename = tc_set.filename if tc_set.filename.lower().endswith(".csv") else f"{tc_set.name}_TC.csv"
+    quoted = urllib.parse.quote(filename)
+    # BOM 포함: 엑셀에서 UTF-8 한글이 깨지지 않도록
+    return Response(
+        content="\ufeff" + buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+    )
+
+
+@router.patch("/sets/{set_id}/cases/{case_id}", response_model=TestCaseOut)
+def update_test_case(
+    set_id: uuid.UUID,
+    case_id: uuid.UUID,
+    payload: TestCaseUpdateIn,
+    db: Session = Depends(get_db),
+):
+    tc = db.get(TestCase, case_id)
+    if tc is None or tc.set_id != set_id:
+        raise HTTPException(status_code=404, detail="테스트케이스를 찾을 수 없습니다.")
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "title" in updates and not (updates["title"] or "").strip():
+        raise HTTPException(status_code=400, detail="제목은 비울 수 없습니다.")
+
+    for field, value in updates.items():
+        setattr(tc, field, value.strip() or None if isinstance(value, str) else value)
+    db.commit()
+    db.refresh(tc)
+    return TestCaseOut.model_validate(tc)
 
 
 @router.get("/sets/{set_id}", response_model=TestCaseSetDetailOut)

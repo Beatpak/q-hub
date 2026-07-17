@@ -38,6 +38,56 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState({ depth1: "", depth2: "", depth3: "" });
+  const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<TestCase | null>(null);
+  const [editForm, setEditForm] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  function openEdit(tc: TestCase) {
+    setEditing(tc);
+    setEditError(null);
+    setEditForm({
+      title: tc.title,
+      depth1: tc.depth1 ?? "",
+      depth2: tc.depth2 ?? "",
+      depth3: tc.depth3 ?? "",
+      precondition: tc.precondition ?? "",
+      steps: tc.steps ?? "",
+      expected: tc.expected ?? "",
+      notes: tc.notes ?? "",
+    });
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setSaving(true);
+    setEditError(null);
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/testcases/sets/${params.setId}/cases/${editing.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(editForm),
+        }
+      );
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "저장에 실패했습니다.");
+      }
+      const updated: TestCase = await res.json();
+      setData((d) =>
+        d ? { ...d, test_cases: d.test_cases.map((tc) => (tc.id === updated.id ? updated : tc)) } : d
+      );
+      setEditing(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "저장 중 오류가 발생했습니다.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   useEffect(() => {
     async function load() {
@@ -87,13 +137,29 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
 
   const filtered = useMemo(() => {
     if (!data) return [];
-    return data.test_cases.filter(
-      (tc) =>
-        (!filters.depth1 || tc.depth1 === filters.depth1) &&
-        (!filters.depth2 || tc.depth2 === filters.depth2) &&
-        (!filters.depth3 || tc.depth3 === filters.depth3)
-    );
-  }, [data, filters]);
+    const query = search.trim().toLowerCase();
+    return data.test_cases.filter((tc) => {
+      if (
+        (filters.depth1 && tc.depth1 !== filters.depth1) ||
+        (filters.depth2 && tc.depth2 !== filters.depth2) ||
+        (filters.depth3 && tc.depth3 !== filters.depth3)
+      ) {
+        return false;
+      }
+      if (!query) return true;
+      return [
+        String(tc.no),
+        tc.title,
+        tc.depth1,
+        tc.depth2,
+        tc.depth3,
+        tc.precondition,
+        tc.steps,
+        tc.expected,
+        tc.notes,
+      ].some((v) => (v ?? "").toLowerCase().includes(query));
+    });
+  }, [data, filters, search]);
 
   if (loading) return <p className="text-[var(--muted)]">불러오는 중...</p>;
   if (error) return <p className="text-red-600">{error}</p>;
@@ -101,7 +167,8 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
 
   return (
     <div>
-      <div className="mb-4">
+      <div className="mb-4 flex items-start justify-between">
+        <div>
         <Link href="/testcases" className="text-sm text-blue-600 hover:underline dark:text-blue-400">
           ← 테스트케이스 목록
         </Link>
@@ -117,6 +184,13 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
             </>
           )}
         </p>
+        </div>
+        <a
+          href={`${API_BASE_URL}/testcases/sets/${params.setId}/csv`}
+          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          CSV 다운로드
+        </a>
       </div>
 
       <div className="mb-4 flex flex-wrap gap-2">
@@ -150,6 +224,13 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
             <option key={o} value={o}>{o}</option>
           ))}
         </select>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="전체 열 검색 (제목, 절차, 예상결과 등)"
+          className="w-64 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-1 text-sm"
+        />
         <span className="ml-auto self-center text-sm text-[var(--muted)]">{filtered.length}건 표시</span>
       </div>
 
@@ -165,6 +246,7 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
             <col className="w-56" />
             <col className="w-56" />
             <col className="w-32" />
+            <col className="w-16" />
           </colgroup>
           <thead className="bg-[var(--surface)] text-left text-[var(--muted)]">
             <tr>
@@ -177,6 +259,7 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
               <th className="px-3 py-2 font-medium">절차</th>
               <th className="px-3 py-2 font-medium">예상결과</th>
               <th className="px-3 py-2 font-medium">비고</th>
+              <th className="px-3 py-2 font-medium"></th>
             </tr>
           </thead>
           <tbody>
@@ -198,11 +281,99 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
                 <td className="px-3 py-2"><Cell value={tc.steps} /></td>
                 <td className="px-3 py-2"><Cell value={tc.expected} /></td>
                 <td className="px-3 py-2"><Cell value={tc.notes} /></td>
+                <td className="px-3 py-2">
+                  <button
+                    onClick={() => openEdit(tc)}
+                    className="rounded border border-[var(--border)] px-2 py-1 text-xs hover:bg-[var(--background)]"
+                  >
+                    수정
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleSave}
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--background)] p-6 shadow-xl"
+          >
+            <h2 className="mb-4 text-lg font-semibold">TC #{editing.no} 수정</h2>
+
+            {editError && (
+              <div className="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+                {editError}
+              </div>
+            )}
+
+            <label className="mb-3 block text-sm">
+              <span className="mb-1 block font-medium">제목 *</span>
+              <input
+                value={editForm.title}
+                onChange={(e) => setEditForm((f) => ({ ...f, title: e.target.value }))}
+                required
+                className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+                disabled={saving}
+              />
+            </label>
+
+            <div className="mb-3 grid grid-cols-3 gap-2">
+              {(["depth1", "depth2", "depth3"] as const).map((key, i) => (
+                <label key={key} className="block text-sm">
+                  <span className="mb-1 block font-medium">{i + 1}Depth</span>
+                  <input
+                    value={editForm[key]}
+                    onChange={(e) => setEditForm((f) => ({ ...f, [key]: e.target.value }))}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+                    disabled={saving}
+                  />
+                </label>
+              ))}
+            </div>
+
+            {(
+              [
+                ["precondition", "사전조건", 3],
+                ["steps", "절차", 5],
+                ["expected", "예상결과", 3],
+                ["notes", "비고", 2],
+              ] as const
+            ).map(([key, label, rows]) => (
+              <label key={key} className="mb-3 block text-sm">
+                <span className="mb-1 block font-medium">{label}</span>
+                <textarea
+                  value={editForm[key]}
+                  onChange={(e) => setEditForm((f) => ({ ...f, [key]: e.target.value }))}
+                  rows={rows}
+                  className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-xs"
+                  disabled={saving}
+                />
+              </label>
+            ))}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                disabled={saving}
+                className="rounded-md border border-[var(--border)] px-4 py-2 text-sm hover:bg-[var(--surface)]"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {saving ? "저장 중..." : "저장"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

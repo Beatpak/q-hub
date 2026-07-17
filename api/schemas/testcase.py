@@ -37,6 +37,17 @@ class TestCaseSetDetailOut(TestCaseSetOut):
     test_cases: list[TestCaseOut]
 
 
+class TestCaseUpdateIn(BaseModel):
+    title: str | None = None
+    depth1: str | None = None
+    depth2: str | None = None
+    depth3: str | None = None
+    precondition: str | None = None
+    steps: str | None = None
+    expected: str | None = None
+    notes: str | None = None
+
+
 class TcGenerateIn(BaseModel):
     feature_name: str
     requirement_text: str
