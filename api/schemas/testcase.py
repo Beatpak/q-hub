@@ -21,11 +21,36 @@ class TestCaseOut(BaseModel):
     framework: str | None
 
 
+class TcFolderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    parent_id: uuid.UUID | None = None
+    created_at: datetime.datetime
+    set_count: int = 0
+
+
+class TcFolderIn(BaseModel):
+    name: str
+    parent_id: uuid.UUID | None = None
+
+
+class TcFolderUpdateIn(BaseModel):
+    name: str | None = None
+    parent_id: uuid.UUID | None = None
+
+
+class TestCaseSetMoveIn(BaseModel):
+    folder_id: uuid.UUID | None = None
+
+
 class TestCaseSetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     name: str
+    folder_id: uuid.UUID | None = None
     source_figma_url: str | None
     filename: str
     uploaded_by: str | None

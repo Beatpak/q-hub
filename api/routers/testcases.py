@@ -9,12 +9,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from db import SessionLocal, get_db
-from models import TestCase, TestCaseSet
+from models import TcFolder, TestCase, TestCaseSet
 from schemas.testcase import (
+    TcFolderIn,
+    TcFolderOut,
+    TcFolderUpdateIn,
     TcGenerateIn,
     TcGenerateJobOut,
     TestCaseOut,
     TestCaseSetDetailOut,
+    TestCaseSetMoveIn,
     TestCaseSetOut,
     TestCaseUpdateIn,
 )
@@ -165,6 +169,122 @@ def get_generation_job(job_id: str):
     if job is None:
         raise HTTPException(status_code=404, detail="생성 작업을 찾을 수 없습니다.")
     return _job_out(job)
+
+
+def _folder_out(folder: TcFolder, set_count: int) -> TcFolderOut:
+    return TcFolderOut(
+        **TcFolderOut.model_validate(folder).model_dump(exclude={"set_count"}),
+        set_count=set_count,
+    )
+
+
+def _check_duplicate_name(db: Session, name: str, parent_id: uuid.UUID | None, exclude_id: uuid.UUID | None = None):
+    stmt = select(TcFolder).where(TcFolder.name == name, TcFolder.parent_id == parent_id)
+    if exclude_id:
+        stmt = stmt.where(TcFolder.id != exclude_id)
+    if db.execute(stmt).scalar_one_or_none():
+        raise HTTPException(status_code=409, detail=f"같은 위치에 '{name}' 폴더가 이미 있습니다.")
+
+
+@router.get("/folders", response_model=list[TcFolderOut])
+def list_folders(db: Session = Depends(get_db)):
+    rows = db.execute(
+        select(TcFolder, func.count(TestCaseSet.id))
+        .join(TestCaseSet, TestCaseSet.folder_id == TcFolder.id, isouter=True)
+        .group_by(TcFolder.id)
+        .order_by(TcFolder.name)
+    ).all()
+    return [_folder_out(folder, count) for folder, count in rows]
+
+
+@router.post("/folders", response_model=TcFolderOut, status_code=201)
+def create_folder(payload: TcFolderIn, db: Session = Depends(get_db)):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="폴더 이름을 입력해주세요.")
+    if payload.parent_id is not None and db.get(TcFolder, payload.parent_id) is None:
+        raise HTTPException(status_code=404, detail="상위 폴더를 찾을 수 없습니다.")
+    _check_duplicate_name(db, name, payload.parent_id)
+
+    folder = TcFolder(name=name, parent_id=payload.parent_id)
+    db.add(folder)
+    db.commit()
+    db.refresh(folder)
+    return TcFolderOut.model_validate(folder)
+
+
+def _is_descendant(db: Session, candidate_id: uuid.UUID, ancestor_id: uuid.UUID) -> bool:
+    """candidate가 ancestor 자신이거나 그 하위 폴더인지 (순환 이동 방지)"""
+    current: uuid.UUID | None = candidate_id
+    while current is not None:
+        if current == ancestor_id:
+            return True
+        parent = db.execute(select(TcFolder.parent_id).where(TcFolder.id == current)).scalar_one_or_none()
+        current = parent
+    return False
+
+
+@router.patch("/folders/{folder_id}", response_model=TcFolderOut)
+def update_folder(folder_id: uuid.UUID, payload: TcFolderUpdateIn, db: Session = Depends(get_db)):
+    folder = db.get(TcFolder, folder_id)
+    if folder is None:
+        raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
+
+    updates = payload.model_dump(exclude_unset=True)
+
+    new_parent = updates.get("parent_id", folder.parent_id)
+    if "parent_id" in updates and new_parent is not None:
+        if db.get(TcFolder, new_parent) is None:
+            raise HTTPException(status_code=404, detail="이동할 폴더를 찾을 수 없습니다.")
+        if _is_descendant(db, new_parent, folder_id):
+            raise HTTPException(status_code=400, detail="폴더를 자기 자신이나 하위 폴더 안으로 이동할 수 없습니다.")
+
+    new_name = folder.name
+    if "name" in updates:
+        new_name = (updates["name"] or "").strip()
+        if not new_name:
+            raise HTTPException(status_code=400, detail="폴더 이름을 입력해주세요.")
+
+    _check_duplicate_name(db, new_name, new_parent, exclude_id=folder_id)
+
+    folder.name = new_name
+    folder.parent_id = new_parent
+    db.commit()
+    db.refresh(folder)
+    set_count = db.execute(
+        select(func.count(TestCaseSet.id)).where(TestCaseSet.folder_id == folder_id)
+    ).scalar_one()
+    return _folder_out(folder, set_count)
+
+
+@router.delete("/folders/{folder_id}", status_code=204)
+def delete_folder(folder_id: uuid.UUID, db: Session = Depends(get_db)):
+    folder = db.get(TcFolder, folder_id)
+    if folder is None:
+        raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
+    # 하위 폴더는 함께 삭제(FK CASCADE), 각 폴더 안 세트는 미분류로 이동(FK SET NULL)
+    db.delete(folder)
+    db.commit()
+
+
+@router.patch("/sets/{set_id}/folder", response_model=TestCaseSetOut)
+def move_set_to_folder(set_id: uuid.UUID, payload: TestCaseSetMoveIn, db: Session = Depends(get_db)):
+    tc_set = db.get(TestCaseSet, set_id)
+    if tc_set is None:
+        raise HTTPException(status_code=404, detail="테스트케이스 세트를 찾을 수 없습니다.")
+    if payload.folder_id is not None and db.get(TcFolder, payload.folder_id) is None:
+        raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
+
+    tc_set.folder_id = payload.folder_id
+    db.commit()
+    db.refresh(tc_set)
+    set_count = db.execute(
+        select(func.count(TestCase.id)).where(TestCase.set_id == set_id)
+    ).scalar_one()
+    return TestCaseSetOut(
+        **TestCaseSetOut.model_validate(tc_set).model_dump(exclude={"test_case_count"}),
+        test_case_count=set_count,
+    )
 
 
 @router.get("/sets", response_model=list[TestCaseSetOut])

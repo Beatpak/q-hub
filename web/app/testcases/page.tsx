@@ -4,9 +4,18 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE_URL } from "@/lib/api";
 
+type TcFolder = {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  created_at: string;
+  set_count: number;
+};
+
 type TestCaseSet = {
   id: string;
   name: string;
+  folder_id: string | null;
   source_figma_url: string | null;
   filename: string;
   uploaded_by: string | null;
@@ -49,6 +58,12 @@ export default function TestCasesPage() {
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [folders, setFolders] = useState<TcFolder[]>([]);
+  // 현재 열려 있는 폴더 (null = 최상위)
+  const [currentFolder, setCurrentFolder] = useState<string | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+
   const [showGenerate, setShowGenerate] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [genFeatureName, setGenFeatureName] = useState("");
@@ -70,6 +85,15 @@ export default function TestCasesPage() {
       setError(e instanceof Error ? e.message : "알 수 없는 오류");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadFolders() {
+    try {
+      const res = await fetch(`${API_BASE_URL}/testcases/folders`, { cache: "no-store" });
+      if (res.ok) setFolders(await res.json());
+    } catch {
+      // 폴더 목록 실패는 치명적이지 않으므로 무시
     }
   }
 
@@ -127,6 +151,7 @@ export default function TestCasesPage() {
 
   useEffect(() => {
     loadSets();
+    loadFolders();
     const activeJob = localStorage.getItem(JOB_STORAGE_KEY);
     if (activeJob) startPolling(activeJob);
     return () => {
@@ -136,11 +161,159 @@ export default function TestCasesPage() {
   }, []);
 
   const query = search.trim().toLowerCase();
-  const filteredSets = query
+  const folderById = new Map(folders.map((f) => [f.id, f]));
+
+  // 하위 폴더 목록 (이름순은 API 정렬 유지)
+  const childFolders = (parentId: string | null) => folders.filter((f) => f.parent_id === parentId);
+
+  // "tf 200 / 프로젝트A" 형태의 전체 경로
+  const folderPath = (id: string): string => {
+    const parts: string[] = [];
+    let cur: TcFolder | undefined = folderById.get(id);
+    while (cur) {
+      parts.unshift(cur.name);
+      cur = cur.parent_id ? folderById.get(cur.parent_id) : undefined;
+    }
+    return parts.join(" / ");
+  };
+
+  // 현재 폴더까지의 브레드크럼 경로
+  const breadcrumb: TcFolder[] = [];
+  {
+    let cur = currentFolder ? folderById.get(currentFolder) : undefined;
+    while (cur) {
+      breadcrumb.unshift(cur);
+      cur = cur.parent_id ? folderById.get(cur.parent_id) : undefined;
+    }
+  }
+
+  // 자기 자신 + 모든 하위 폴더 id (폴더 이동 대상에서 제외)
+  const descendantIds = (id: string): Set<string> => {
+    const result = new Set<string>([id]);
+    const walk = (pid: string) => {
+      for (const child of folders.filter((f) => f.parent_id === pid)) {
+        result.add(child.id);
+        walk(child.id);
+      }
+    };
+    walk(id);
+    return result;
+  };
+
+  // 하위 폴더 포함 세트 수
+  const recursiveSetCount = (id: string): number => {
+    const ids = descendantIds(id);
+    return sets.filter((s) => s.folder_id && ids.has(s.folder_id)).length;
+  };
+
+  // 검색 중엔 전체에서 찾고, 아니면 현재 폴더의 세트만 보여준다 (Drive 방식)
+  const visibleSets = query
     ? sets.filter((s) =>
         [s.name, s.filename, s.uploaded_by ?? ""].some((v) => v.toLowerCase().includes(query))
       )
-    : sets;
+    : sets.filter((s) => (s.folder_id ?? null) === currentFolder);
+  const visibleFolders = query ? [] : childFolders(currentFolder);
+
+  async function handleCreateFolder(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newFolderName.trim();
+    if (!name) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/testcases/folders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, parent_id: currentFolder }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "폴더 생성에 실패했습니다.");
+      }
+      setNewFolderName("");
+      setCreatingFolder(false);
+      await loadFolders();
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : "폴더 생성 중 오류가 발생했습니다.");
+    }
+  }
+
+  async function handleRenameFolder(folder: TcFolder) {
+    const name = window.prompt("폴더 이름 변경", folder.name)?.trim();
+    if (!name || name === folder.name) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/testcases/folders/${folder.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "폴더 이름 변경에 실패했습니다.");
+      }
+      await loadFolders();
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : "폴더 이름 변경 중 오류가 발생했습니다.");
+    }
+  }
+
+  async function handleDeleteFolder(folder: TcFolder) {
+    const subCount = descendantIds(folder.id).size - 1;
+    const setCount = recursiveSetCount(folder.id);
+    const ok = window.confirm(
+      `'${folder.name}' 폴더를 삭제할까요?\n` +
+        (subCount > 0 ? `하위 폴더 ${subCount}개도 함께 삭제되고, ` : "") +
+        `안에 있던 세트(${setCount}건)는 최상위(미분류)로 이동합니다.`
+    );
+    if (!ok) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/testcases/folders/${folder.id}`, { method: "DELETE" });
+      if (!res.ok && res.status !== 204) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "폴더 삭제에 실패했습니다.");
+      }
+      // 삭제된 폴더(또는 그 하위)를 보고 있었다면 상위로 이동
+      if (currentFolder && descendantIds(folder.id).has(currentFolder)) {
+        setCurrentFolder(folder.parent_id);
+      }
+      await Promise.all([loadFolders(), loadSets()]);
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : "폴더 삭제 중 오류가 발생했습니다.");
+    }
+  }
+
+  async function handleMoveFolder(folder: TcFolder, newParentId: string | null) {
+    try {
+      const res = await fetch(`${API_BASE_URL}/testcases/folders/${folder.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parent_id: newParentId }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "폴더 이동에 실패했습니다.");
+      }
+      await loadFolders();
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : "폴더 이동 중 오류가 발생했습니다.");
+    }
+  }
+
+  async function handleMoveSet(setId: string, folderId: string | null) {
+    try {
+      const res = await fetch(`${API_BASE_URL}/testcases/sets/${setId}/folder`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder_id: folderId }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "폴더 이동에 실패했습니다.");
+      }
+      setSets((prev) => prev.map((s) => (s.id === setId ? { ...s, folder_id: folderId } : s)));
+      await loadFolders();
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : "폴더 이동 중 오류가 발생했습니다.");
+    }
+  }
 
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -306,6 +479,76 @@ export default function TestCasesPage() {
         </div>
       )}
 
+      {!loading && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <nav className="flex flex-wrap items-center gap-1 text-sm" aria-label="폴더 경로">
+            <button
+              onClick={() => setCurrentFolder(null)}
+              className={`rounded-md px-2 py-1 ${
+                currentFolder === null
+                  ? "font-semibold"
+                  : "text-[var(--muted)] hover:bg-[var(--surface)] hover:text-inherit"
+              }`}
+            >
+              내 테스트케이스
+            </button>
+            {breadcrumb.map((f, i) => (
+              <span key={f.id} className="flex items-center gap-1">
+                <span className="text-[var(--muted)]">›</span>
+                <button
+                  onClick={() => setCurrentFolder(f.id)}
+                  className={`rounded-md px-2 py-1 ${
+                    i === breadcrumb.length - 1
+                      ? "font-semibold"
+                      : "text-[var(--muted)] hover:bg-[var(--surface)] hover:text-inherit"
+                  }`}
+                >
+                  {f.name}
+                </button>
+              </span>
+            ))}
+          </nav>
+          <span className="flex-1" />
+          {creatingFolder ? (
+            <form onSubmit={handleCreateFolder} className="inline-flex items-center gap-1">
+              <input
+                autoFocus
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setCreatingFolder(false);
+                    setNewFolderName("");
+                  }
+                }}
+                placeholder="폴더 이름"
+                className="w-36 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-sm"
+              />
+              <button type="submit" className="rounded-full bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-700">
+                추가
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingFolder(false);
+                  setNewFolderName("");
+                }}
+                className="rounded-full border border-[var(--border)] px-3 py-1 text-sm hover:bg-[var(--surface)]"
+              >
+                취소
+              </button>
+            </form>
+          ) : (
+            <button
+              onClick={() => setCreatingFolder(true)}
+              className="rounded-full border border-dashed border-[var(--border)] px-3 py-1 text-sm text-[var(--muted)] hover:bg-[var(--surface)]"
+            >
+              ＋ 새 폴더
+            </button>
+          )}
+        </div>
+      )}
+
       {!loading && sets.length > 0 && (
         <div className="mb-4">
           <input
@@ -320,18 +563,21 @@ export default function TestCasesPage() {
 
       {loading ? (
         <p className="text-[var(--muted)]">불러오는 중...</p>
-      ) : sets.length === 0 ? (
+      ) : sets.length === 0 && folders.length === 0 ? (
         <p className="text-[var(--muted)]">
           업로드된 테스트케이스가 없습니다. tc-writer 스킬로 생성한 CSV를 업로드해주세요.
         </p>
-      ) : filteredSets.length === 0 ? (
-        <p className="text-[var(--muted)]">&ldquo;{search}&rdquo; 검색 결과가 없습니다.</p>
+      ) : visibleFolders.length === 0 && visibleSets.length === 0 ? (
+        <p className="text-[var(--muted)]">
+          {query ? `"${search}" 검색 결과가 없습니다.` : "이 폴더는 비어 있습니다."}
+        </p>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
           <table className="w-full text-sm">
             <thead className="bg-[var(--surface)] text-left text-[var(--muted)]">
               <tr>
-                <th className="px-4 py-2 font-medium">기능명</th>
+                <th className="px-4 py-2 font-medium">이름</th>
+                <th className="px-4 py-2 font-medium">위치</th>
                 <th className="px-4 py-2 font-medium">TC 수</th>
                 <th className="px-4 py-2 font-medium">Figma</th>
                 <th className="px-4 py-2 font-medium">업로드자</th>
@@ -339,13 +585,81 @@ export default function TestCasesPage() {
               </tr>
             </thead>
             <tbody>
-              {filteredSets.map((s) => (
+              {visibleFolders.map((f) => (
+                <tr key={f.id} className="group border-t border-[var(--border)] hover:bg-[var(--surface)]">
+                  <td className="px-4 py-2">
+                    <button
+                      onClick={() => setCurrentFolder(f.id)}
+                      className="font-medium hover:underline"
+                    >
+                      📁 {f.name}
+                    </button>
+                    <span className="ml-2 hidden gap-1 text-xs group-hover:inline-flex">
+                      <button
+                        onClick={() => handleRenameFolder(f)}
+                        className="rounded px-1 opacity-60 hover:opacity-100"
+                        title="이름 변경"
+                        aria-label={`${f.name} 폴더 이름 변경`}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        onClick={() => handleDeleteFolder(f)}
+                        className="rounded px-1 opacity-60 hover:opacity-100"
+                        title="폴더 삭제"
+                        aria-label={`${f.name} 폴더 삭제`}
+                      >
+                        🗑
+                      </button>
+                    </span>
+                  </td>
+                  <td className="px-4 py-2">
+                    <select
+                      value={f.parent_id ?? ""}
+                      onChange={(e) => handleMoveFolder(f, e.target.value || null)}
+                      className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs"
+                      aria-label={`${f.name} 폴더 위치 이동`}
+                    >
+                      <option value="">최상위</option>
+                      {folders
+                        .filter((t) => !descendantIds(f.id).has(t.id))
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {folderPath(t.id)}
+                          </option>
+                        ))}
+                    </select>
+                  </td>
+                  <td className="px-4 py-2">{recursiveSetCount(f.id)}</td>
+                  <td className="px-4 py-2 text-[var(--muted)]">-</td>
+                  <td className="px-4 py-2 text-[var(--muted)]">-</td>
+                  <td className="px-4 py-2 text-[var(--muted)]">
+                    {new Date(f.created_at).toLocaleString("ko-KR")}
+                  </td>
+                </tr>
+              ))}
+              {visibleSets.map((s) => (
                 <tr key={s.id} className="border-t border-[var(--border)] hover:bg-[var(--surface)]">
                   <td className="px-4 py-2">
                     <Link href={`/testcases/${s.id}`} className="font-medium text-blue-600 hover:underline dark:text-blue-400">
                       {s.name}
                     </Link>
                     <div className="text-xs text-[var(--muted)]">{s.filename}</div>
+                  </td>
+                  <td className="px-4 py-2">
+                    <select
+                      value={s.folder_id ?? ""}
+                      onChange={(e) => handleMoveSet(s.id, e.target.value || null)}
+                      className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs"
+                      aria-label={`${s.name} 폴더 이동`}
+                    >
+                      <option value="">최상위</option>
+                      {folders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {folderPath(f.id)}
+                        </option>
+                      ))}
+                    </select>
                   </td>
                   <td className="px-4 py-2">{s.test_case_count}</td>
                   <td className="px-4 py-2">

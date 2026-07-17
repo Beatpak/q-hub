@@ -8,17 +8,35 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from db import Base
 
 
+class TcFolder(Base):
+    __tablename__ = "tc_folders"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(255))
+    # 상위 폴더 (null = 루트). 상위가 삭제되면 하위 폴더도 함께 삭제된다.
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tc_folders.id", ondelete="CASCADE"), nullable=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default=datetime.datetime.utcnow)
+
+    test_case_sets: Mapped[list["TestCaseSet"]] = relationship(back_populates="folder")
+
+
 class TestCaseSet(Base):
     __tablename__ = "test_case_sets"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255))
+    folder_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tc_folders.id", ondelete="SET NULL"), nullable=True
+    )
     source_figma_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     filename: Mapped[str] = mapped_column(String(255))
     uploaded_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default=datetime.datetime.utcnow)
 
     test_cases: Mapped[list["TestCase"]] = relationship(back_populates="test_case_set", cascade="all, delete-orphan")
+    folder: Mapped["TcFolder | None"] = relationship(back_populates="test_case_sets")
 
 
 class TestCase(Base):
