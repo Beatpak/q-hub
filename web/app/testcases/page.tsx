@@ -38,6 +38,10 @@ type Toast = {
   text: string;
 };
 
+type MoveTarget =
+  | { kind: "folder"; item: TcFolder }
+  | { kind: "set"; item: TestCaseSet };
+
 const JOB_STORAGE_KEY = "qhub-tc-generate-job";
 const REQUESTER_STORAGE_KEY = "qhub-requester-id";
 
@@ -63,6 +67,9 @@ export default function TestCasesPage() {
   const [currentFolder, setCurrentFolder] = useState<string | null>(null);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
+  const [moveTarget, setMoveTarget] = useState<MoveTarget | null>(null);
+  const [moveDestination, setMoveDestination] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
 
   const [showGenerate, setShowGenerate] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -124,19 +131,33 @@ export default function TestCasesPage() {
         try {
           const res = await fetch(`${API_BASE_URL}/testcases/generate/jobs/${jobId}`, { cache: "no-store" });
           if (res.status === 404) {
-            // API 재시작 등으로 잡이 사라진 경우
             stopPolling();
+            const message = "진행 중인 TC 생성 작업을 찾을 수 없습니다. 입력 내용을 확인한 뒤 다시 시도해주세요.";
+            setGenerating(false);
+            setShowGenerate(true);
+            setGenError(message);
+            pushToast("error", message);
             return;
           }
           if (!res.ok) return;
           const job: GenerateJob = await res.json();
           if (job.status === "done") {
             stopPolling();
+            setGenerating(false);
+            setShowGenerate(false);
+            setGenFeatureName("");
+            setGenFigmaUrl("");
+            setGenRequirement("");
+            setGenError(null);
             pushToast("success", `'${job.feature_name}' TC ${job.test_case_count}건 생성이 완료됐어요.`, 8000);
             await loadSets();
           } else if (job.status === "failed") {
             stopPolling();
-            pushToast("error", job.error ?? "TC 생성에 실패했습니다.");
+            const message = job.error ?? "TC 생성에 실패했습니다.";
+            setGenerating(false);
+            setShowGenerate(true);
+            setGenError(message);
+            pushToast("error", message);
           }
         } catch {
           // 네트워크 일시 오류는 다음 폴링에서 재시도
@@ -294,6 +315,7 @@ export default function TestCasesPage() {
       await loadFolders();
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : "폴더 이동 중 오류가 발생했습니다.");
+      throw err;
     }
   }
 
@@ -312,6 +334,37 @@ export default function TestCasesPage() {
       await loadFolders();
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : "폴더 이동 중 오류가 발생했습니다.");
+      throw err;
+    }
+  }
+
+  function openMoveModal(target: MoveTarget) {
+    setMoveTarget(target);
+    setMoveDestination(target.kind === "folder" ? target.item.parent_id : target.item.folder_id);
+  }
+
+  function closeMoveModal() {
+    if (moving) return;
+    setMoveTarget(null);
+    setMoveDestination(null);
+  }
+
+  async function confirmMove() {
+    if (!moveTarget) return;
+    setMoving(true);
+    try {
+      if (moveTarget.kind === "folder") {
+        await handleMoveFolder(moveTarget.item, moveDestination);
+      } else {
+        await handleMoveSet(moveTarget.item.id, moveDestination);
+      }
+      setMoveTarget(null);
+      setMoveDestination(null);
+      pushToast("success", "폴더 위치를 이동했습니다.", 3000);
+    } catch {
+      // 각 이동 함수에서 오류 토스트를 표시하며, 모달은 다시 시도할 수 있도록 유지한다.
+    } finally {
+      setMoving(false);
     }
   }
 
@@ -350,6 +403,7 @@ export default function TestCasesPage() {
           feature_name: genFeatureName,
           requirement_text: genRequirement,
           figma_url: genFigmaUrl.trim() || null,
+          folder_id: currentFolder,
           requester_id: getRequesterId(),
         }),
       });
@@ -358,15 +412,12 @@ export default function TestCasesPage() {
         throw new Error(body.detail ?? "TC 생성 요청에 실패했습니다.");
       }
       const job: GenerateJob = await res.json();
-      setShowGenerate(false);
-      setGenFeatureName("");
-      setGenFigmaUrl("");
-      setGenRequirement("");
       pushToast("info", "TC 작성엔 시간이 걸릴 수 있어요. 완료되면 알려드릴게요.", 6000);
       startPolling(job.job_id);
     } catch (err) {
-      setGenError(err instanceof Error ? err.message : "TC 생성 요청 중 오류가 발생했습니다.");
-    } finally {
+      const message = err instanceof Error ? err.message : "TC 생성 요청 중 오류가 발생했습니다.";
+      setGenError(message);
+      pushToast("error", message);
       setGenerating(false);
     }
   }
@@ -470,6 +521,83 @@ export default function TestCasesPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {moveTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="move-modal-title"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeMoveModal();
+          }}
+        >
+          <div className="w-full max-w-md rounded-lg border border-[var(--border)] bg-[var(--background)] p-6 shadow-xl">
+            <h2 id="move-modal-title" className="text-lg font-semibold">
+              폴더 위치 이동
+            </h2>
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              <span className="font-medium text-[var(--foreground)]">‘{moveTarget.item.name}’</span>의 이동 위치를 선택하세요.
+            </p>
+
+            <div className="mt-5 max-h-72 overflow-y-auto rounded-md border border-[var(--border)] p-2">
+              <label className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 hover:bg-[var(--surface)]">
+                <input
+                  type="radio"
+                  name="move-destination"
+                  checked={moveDestination === null}
+                  onChange={() => setMoveDestination(null)}
+                  disabled={moving}
+                />
+                <span>📁 내 테스트케이스 (최상위)</span>
+              </label>
+              {folders
+                .filter(
+                  (folder) =>
+                    moveTarget.kind === "set" || !descendantIds(moveTarget.item.id).has(folder.id)
+                )
+                .map((folder) => (
+                  <label
+                    key={folder.id}
+                    className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 hover:bg-[var(--surface)]"
+                  >
+                    <input
+                      type="radio"
+                      name="move-destination"
+                      checked={moveDestination === folder.id}
+                      onChange={() => setMoveDestination(folder.id)}
+                      disabled={moving}
+                    />
+                    <span className="min-w-0 truncate">📁 {folderPath(folder.id)}</span>
+                  </label>
+                ))}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeMoveModal}
+                disabled={moving}
+                className="rounded-md border border-[var(--border)] px-4 py-2 text-sm hover:bg-[var(--surface)] disabled:opacity-60"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={confirmMove}
+                disabled={
+                  moving ||
+                  moveDestination ===
+                    (moveTarget.kind === "folder" ? moveTarget.item.parent_id : moveTarget.item.folder_id)
+                }
+                className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {moving ? "이동 중..." : "이동"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -577,7 +705,6 @@ export default function TestCasesPage() {
             <thead className="bg-[var(--surface)] text-left text-[var(--muted)]">
               <tr>
                 <th className="px-4 py-2 font-medium">이름</th>
-                <th className="px-4 py-2 font-medium">위치</th>
                 <th className="px-4 py-2 font-medium">TC 수</th>
                 <th className="px-4 py-2 font-medium">Figma</th>
                 <th className="px-4 py-2 font-medium">업로드자</th>
@@ -613,28 +740,20 @@ export default function TestCasesPage() {
                       </button>
                     </span>
                   </td>
-                  <td className="px-4 py-2">
-                    <select
-                      value={f.parent_id ?? ""}
-                      onChange={(e) => handleMoveFolder(f, e.target.value || null)}
-                      className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs"
-                      aria-label={`${f.name} 폴더 위치 이동`}
-                    >
-                      <option value="">최상위</option>
-                      {folders
-                        .filter((t) => !descendantIds(f.id).has(t.id))
-                        .map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {folderPath(t.id)}
-                          </option>
-                        ))}
-                    </select>
-                  </td>
                   <td className="px-4 py-2">{recursiveSetCount(f.id)}</td>
                   <td className="px-4 py-2 text-[var(--muted)]">-</td>
                   <td className="px-4 py-2 text-[var(--muted)]">-</td>
                   <td className="px-4 py-2 text-[var(--muted)]">
-                    {new Date(f.created_at).toLocaleString("ko-KR")}
+                    <div className="flex items-center justify-between gap-3">
+                      <span>{new Date(f.created_at).toLocaleString("ko-KR")}</span>
+                      <button
+                        type="button"
+                        onClick={() => openMoveModal({ kind: "folder", item: f })}
+                        className="shrink-0 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs text-[var(--foreground)] hover:bg-[var(--surface)]"
+                      >
+                        이동
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -645,21 +764,6 @@ export default function TestCasesPage() {
                       {s.name}
                     </Link>
                     <div className="text-xs text-[var(--muted)]">{s.filename}</div>
-                  </td>
-                  <td className="px-4 py-2">
-                    <select
-                      value={s.folder_id ?? ""}
-                      onChange={(e) => handleMoveSet(s.id, e.target.value || null)}
-                      className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs"
-                      aria-label={`${s.name} 폴더 이동`}
-                    >
-                      <option value="">최상위</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {folderPath(f.id)}
-                        </option>
-                      ))}
-                    </select>
                   </td>
                   <td className="px-4 py-2">{s.test_case_count}</td>
                   <td className="px-4 py-2">
@@ -678,7 +782,16 @@ export default function TestCasesPage() {
                   </td>
                   <td className="px-4 py-2">{s.uploaded_by ?? "-"}</td>
                   <td className="px-4 py-2 text-[var(--muted)]">
-                    {new Date(s.created_at).toLocaleString("ko-KR")}
+                    <div className="flex items-center justify-between gap-3">
+                      <span>{new Date(s.created_at).toLocaleString("ko-KR")}</span>
+                      <button
+                        type="button"
+                        onClick={() => openMoveModal({ kind: "set", item: s })}
+                        className="shrink-0 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs text-[var(--foreground)] hover:bg-[var(--surface)]"
+                      >
+                        이동
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
