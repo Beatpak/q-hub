@@ -15,6 +15,7 @@ pipeline {
 
     environment {
         QHUB_API = credentials('qhub-api-url') // 예: http://qhub-api.internal:8000
+        QHUB_CALLBACK_TOKEN = credentials('qhub-callback-token')
     }
 
     stages {
@@ -68,7 +69,7 @@ pipeline {
                         --out result_summary.json
 
                     # summary는 JSON 문자열 필드로, 실패 스크린샷은 파일 파트로 함께 전송한다.
-                    CURL_ARGS=(-sf -X POST "$QHUB_API/runs/$RUN_ID/callback" -F "summary=<result_summary.json;type=application/json")
+                    CURL_ARGS=(-sf -X POST "$QHUB_API/runs/$RUN_ID/callback" -H "X-QHub-Callback-Token: $QHUB_CALLBACK_TOKEN" -F "summary=<result_summary.json;type=application/json")
                     shopt -s nullglob
                     for f in automation/artifacts/screenshots/*.png; do
                         CURL_ARGS+=(-F "screenshots=@${f}")

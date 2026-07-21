@@ -18,5 +18,6 @@ class AutomationScript(Base):
     code: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | ready
     generated_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default=datetime.datetime.utcnow)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
 
     test_case: Mapped["TestCase"] = relationship(back_populates="scripts")

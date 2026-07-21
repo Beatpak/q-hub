@@ -9,6 +9,7 @@ from db import get_db
 from models import Run, RunResult, Schedule, TestCase, TestCaseSet
 from services.coverage import aggregate_current
 from services.scheduler import job_id_for, scheduler
+from services.artifact_store import ArtifactStore, ArtifactStoreError
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -48,16 +49,21 @@ def dashboard_summary(db: Session = Depends(get_db)):
         .order_by(Run.created_at.desc())
         .limit(5)
     ).all()
-    recent_failures = [
-        {
+    recent_failures = []
+    for result, tc, run in fail_rows:
+        screenshot_url = None
+        if result.screenshot_path:
+            try:
+                screenshot_url = ArtifactStore.from_settings().create_signed_url(result.screenshot_path)
+            except ArtifactStoreError:
+                pass
+        recent_failures.append({
             "run_id": str(run.id),
             "test_case_id": str(tc.id),
             "test_case_title": tc.title,
-            "screenshot_url": f"/artifacts/{result.screenshot_path}" if result.screenshot_path else None,
+            "screenshot_url": screenshot_url,
             "created_at": run.created_at.isoformat(),
-        }
-        for result, tc, run in fail_rows
-    ]
+        })
 
     # 4) 스케줄 상태
     schedules = db.execute(select(Schedule)).scalars().all()

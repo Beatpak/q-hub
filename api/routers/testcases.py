@@ -8,8 +8,9 @@ from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from auth import CurrentUser, get_current_user
 from db import SessionLocal, get_db
-from models import TcFolder, TestCase, TestCaseSet
+from models import TcFolder, TcGenerationJob, TestCase, TestCaseSet
 from schemas.testcase import (
     TcFolderIn,
     TcFolderOut,
@@ -39,11 +40,14 @@ def _derive_set_name(filename: str) -> str:
 async def upload_test_case_csv(
     file: UploadFile = File(...),
     name: str | None = Form(None),
-    uploaded_by: str | None = Form(None),
+    folder_id: uuid.UUID | None = Form(None),
     db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="CSV 파일만 업로드할 수 있습니다.")
+    if folder_id is not None and db.get(TcFolder, folder_id) is None:
+        raise HTTPException(status_code=404, detail="선택한 폴더를 찾을 수 없습니다.")
 
     raw = await file.read()
     try:
@@ -56,7 +60,9 @@ async def upload_test_case_csv(
         name=name or _derive_set_name(file.filename),
         filename=file.filename,
         parsed=parsed,
-        uploaded_by=uploaded_by,
+        uploaded_by=current_user.email,
+        created_by_id=current_user.id,
+        folder_id=folder_id,
     )
 
 
@@ -67,6 +73,7 @@ def _save_parsed_set(
     filename,
     parsed,
     uploaded_by,
+    created_by_id=None,
     source_figma_url=None,
     folder_id=None,
 ) -> TestCaseSetOut:
@@ -76,6 +83,7 @@ def _save_parsed_set(
         source_figma_url=source_figma_url or parsed.source_figma_url,
         filename=filename,
         uploaded_by=uploaded_by,
+        created_by_id=created_by_id,
     )
     db.add(tc_set)
     db.flush()
@@ -104,13 +112,13 @@ def _save_parsed_set(
     )
 
 
-def _job_out(job: tc_jobs.TcJob) -> TcGenerateJobOut:
+def _job_out(job: TcGenerationJob) -> TcGenerateJobOut:
     return TcGenerateJobOut(
-        job_id=job.id,
+        job_id=str(job.id),
         status=job.status,
         feature_name=job.feature_name,
         error=job.error,
-        set_id=job.set_id,
+        set_id=str(job.set_id) if job.set_id else None,
         test_case_count=job.test_case_count,
     )
 
@@ -120,7 +128,8 @@ def _run_tc_generation(
     feature_name: str,
     requirement_text: str,
     figma_url: str | None,
-    created_by: str | None,
+    created_by_id: uuid.UUID,
+    created_by_email: str,
     folder_id: uuid.UUID | None,
 ):
     try:
@@ -137,17 +146,26 @@ def _run_tc_generation(
                 name=feature_name,
                 filename=f"{feature_name}_TC.csv",
                 parsed=parsed,
-                uploaded_by=created_by,
+                uploaded_by=created_by_email,
+                created_by_id=created_by_id,
                 source_figma_url=figma_url,
                 folder_id=folder_id,
             )
+            tc_jobs.finish_job(db, job_id, set_id=str(tc_set.id), test_case_count=tc_set.test_case_count)
         finally:
             db.close()
-        tc_jobs.finish_job(job_id, set_id=str(tc_set.id), test_case_count=tc_set.test_case_count)
     except TcGenerationError as e:
-        tc_jobs.fail_job(job_id, str(e))
+        db = SessionLocal()
+        try:
+            tc_jobs.fail_job(db, job_id, str(e))
+        finally:
+            db.close()
     except Exception as e:  # noqa: BLE001 - 백그라운드 잡이 조용히 죽지 않도록
-        tc_jobs.fail_job(job_id, f"TC 생성 중 오류가 발생했습니다: {e}")
+        db = SessionLocal()
+        try:
+            tc_jobs.fail_job(db, job_id, f"TC 생성 중 오류가 발생했습니다: {e}")
+        finally:
+            db.close()
 
 
 @router.post("/generate", response_model=TcGenerateJobOut, status_code=202)
@@ -155,6 +173,7 @@ def generate_test_cases(
     payload: TcGenerateIn,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     feature_name = payload.feature_name.strip()
     if not feature_name:
@@ -164,9 +183,8 @@ def generate_test_cases(
     if payload.folder_id is not None and db.get(TcFolder, payload.folder_id) is None:
         raise HTTPException(status_code=404, detail="선택한 폴더를 찾을 수 없습니다.")
 
-    requester = (payload.requester_id or payload.created_by or "anonymous").strip() or "anonymous"
     try:
-        job = tc_jobs.start_job(requester, feature_name)
+        job = tc_jobs.start_job(db, current_user.id, feature_name)
     except JobConflictError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -176,15 +194,16 @@ def generate_test_cases(
         feature_name,
         payload.requirement_text,
         payload.figma_url,
-        payload.created_by,
+        current_user.id,
+        current_user.email,
         payload.folder_id,
     )
     return _job_out(job)
 
 
 @router.get("/generate/jobs/{job_id}", response_model=TcGenerateJobOut)
-def get_generation_job(job_id: str):
-    job = tc_jobs.get_job(job_id)
+def get_generation_job(job_id: str, db: Session = Depends(get_db)):
+    job = tc_jobs.get_job(db, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="생성 작업을 찾을 수 없습니다.")
     return _job_out(job)
@@ -217,7 +236,11 @@ def list_folders(db: Session = Depends(get_db)):
 
 
 @router.post("/folders", response_model=TcFolderOut, status_code=201)
-def create_folder(payload: TcFolderIn, db: Session = Depends(get_db)):
+def create_folder(
+    payload: TcFolderIn,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="폴더 이름을 입력해주세요.")
@@ -225,7 +248,7 @@ def create_folder(payload: TcFolderIn, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="상위 폴더를 찾을 수 없습니다.")
     _check_duplicate_name(db, name, payload.parent_id)
 
-    folder = TcFolder(name=name, parent_id=payload.parent_id)
+    folder = TcFolder(name=name, parent_id=payload.parent_id, created_by_id=current_user.id)
     db.add(folder)
     db.commit()
     db.refresh(folder)

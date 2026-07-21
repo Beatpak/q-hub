@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type Summary = {
   sets: { count: number; total_tc: number; automated_tc: number; automation_rate_pct: number | null };
@@ -30,7 +30,7 @@ export default function DashboardPage() {
   const [data, setData] = useState<Summary | null>(null);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/dashboard/summary`, { cache: "no-store" })
+    authFetch("/dashboard/summary")
       .then((r) => r.json())
       .then(setData);
   }, []);
@@ -93,7 +93,7 @@ export default function DashboardPage() {
                   {f.screenshot_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={`${API_BASE_URL}${f.screenshot_url}`}
+                      src={f.screenshot_url}
                       alt=""
                       className="h-8 w-8 rounded border border-[var(--border)] object-cover"
                     />

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from auth import CurrentUser, get_current_user
 from db import get_db
 from models import RunConfig, Schedule
 from schemas.schedule import ScheduleIn, ScheduleOut
@@ -33,13 +34,24 @@ def list_schedules(db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=ScheduleOut)
-def create_schedule(req: ScheduleIn, db: Session = Depends(get_db)):
+def create_schedule(
+    req: ScheduleIn,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
     _validate_cron(req.cron)
     if db.get(RunConfig, req.config_id) is None:
         raise HTTPException(status_code=404, detail="실행 설정을 찾을 수 없습니다.")
 
     scope_dict = {k: [str(v) for v in vs] for k, vs in req.scope.model_dump().items()}
-    schedule = Schedule(name=req.name, cron=req.cron, config_id=req.config_id, scope=scope_dict, enabled=req.enabled)
+    schedule = Schedule(
+        name=req.name,
+        cron=req.cron,
+        config_id=req.config_id,
+        scope=scope_dict,
+        enabled=req.enabled,
+        created_by_id=current_user.id,
+    )
     db.add(schedule)
     db.commit()
     db.refresh(schedule)

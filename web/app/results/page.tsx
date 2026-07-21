@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type Run = {
   id: string;
@@ -32,7 +32,7 @@ export default function ResultsPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/runs`, { cache: "no-store" })
+    authFetch("/runs")
       .then((r) => r.json())
       .then((d: Run[]) => setRuns(d))
       .finally(() => setLoading(false));

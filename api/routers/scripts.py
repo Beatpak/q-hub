@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from auth import CurrentUser, get_current_user
 from db import get_db
 from models import AutomationScript, TestCase
 from schemas.script import AutomationScriptOut, GenerateScriptsRequest, UpdateScriptRequest
@@ -24,7 +25,11 @@ def _to_out(script: AutomationScript) -> AutomationScriptOut:
 
 
 @router.post("/generate", response_model=list[AutomationScriptOut])
-def generate_scripts(req: GenerateScriptsRequest, db: Session = Depends(get_db)):
+def generate_scripts(
+    req: GenerateScriptsRequest,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
     if req.framework not in SUPPORTED_FRAMEWORKS:
         raise HTTPException(status_code=400, detail=f"지원하지 않는 프레임워크입니다: {req.framework}")
     if not req.test_case_ids:
@@ -46,6 +51,7 @@ def generate_scripts(req: GenerateScriptsRequest, db: Session = Depends(get_db))
             file_path=f"{req.framework}/tc_{tc.no:03d}.{_framework_ext(req.framework)}",
             code=code,
             status="draft",
+            created_by_id=current_user.id,
         )
         db.add(script)
         tc.is_automated = True

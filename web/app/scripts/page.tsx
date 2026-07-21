@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { CodeEditor } from "@/components/CodeEditor";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type TestCaseSet = { id: string; name: string; test_case_count: number };
 type TestCase = {
@@ -43,7 +43,7 @@ export default function ScriptsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/testcases/sets`, { cache: "no-store" })
+    authFetch("/testcases/sets")
       .then((r) => r.json())
       .then((d: TestCaseSet[]) => {
         setSets(d);
@@ -56,8 +56,8 @@ export default function ScriptsPage() {
     setSelected(new Set());
     setExpanded(null);
     Promise.all([
-      fetch(`${API_BASE_URL}/testcases/sets/${setId}`, { cache: "no-store" }).then((r) => r.json()),
-      fetch(`${API_BASE_URL}/scripts?set_id=${setId}`, { cache: "no-store" }).then((r) => r.json()),
+      authFetch(`/testcases/sets/${setId}`).then((r) => r.json()),
+      authFetch(`/scripts?set_id=${setId}`).then((r) => r.json()),
     ]).then(([setDetail, scriptList]: [{ test_cases: TestCase[] }, AutomationScript[]]) => {
       setTestCases(setDetail.test_cases);
       const byTc: Record<string, AutomationScript> = {};
@@ -86,7 +86,7 @@ export default function ScriptsPage() {
     setGenerating(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/scripts/generate`, {
+      const res = await authFetch("/scripts/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ test_case_ids: Array.from(selected), framework }),
@@ -114,7 +114,7 @@ export default function ScriptsPage() {
   async function handleSave(script: AutomationScript, code: string, status: string) {
     setSaving(script.id);
     try {
-      const res = await fetch(`${API_BASE_URL}/scripts/${script.id}`, {
+      const res = await authFetch(`/scripts/${script.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code, status }),

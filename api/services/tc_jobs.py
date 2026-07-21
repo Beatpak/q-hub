@@ -1,61 +1,82 @@
-"""TC 생성 백그라운드 잡 관리 (인메모리).
+"""PostgreSQL-backed TC generation job state.
 
-요청자(requester)당 동시에 하나의 생성 잡만 허용한다.
-API 재시작 시 잡 상태는 사라진다 (MVP 수준).
+One running job is allowed per authenticated requester. Finished state survives
+API restarts; interrupted running jobs are marked failed during startup.
 """
 import datetime
-import threading
 import uuid
-from dataclasses import dataclass, field
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from models import TcGenerationJob
 
 
 class JobConflictError(RuntimeError):
     pass
 
 
-@dataclass
-class TcJob:
-    id: str
-    requester: str
-    feature_name: str
-    status: str = "running"  # running | done | failed
-    error: str | None = None
-    set_id: str | None = None
-    test_case_count: int | None = None
-    created_at: datetime.datetime = field(default_factory=datetime.datetime.utcnow)
+def start_job(db: Session, requester_user_id: uuid.UUID, feature_name: str) -> TcGenerationJob:
+    existing = db.execute(
+        select(TcGenerationJob).where(
+            TcGenerationJob.requester_user_id == requester_user_id,
+            TcGenerationJob.status == "running",
+        )
+    ).scalar_one_or_none()
+    if existing:
+        raise JobConflictError(
+            f"이미 진행 중인 TC 생성 요청이 있습니다 ('{existing.feature_name}'). 완료된 후 다시 시도해주세요."
+        )
+    job = TcGenerationJob(requester_user_id=requester_user_id, feature_name=feature_name)
+    db.add(job)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise JobConflictError("이미 진행 중인 TC 생성 요청이 있습니다. 완료된 후 다시 시도해주세요.") from exc
+    db.refresh(job)
+    return job
 
 
-_jobs: dict[str, TcJob] = {}
-_lock = threading.Lock()
+def get_job(db: Session, job_id: str | uuid.UUID) -> TcGenerationJob | None:
+    try:
+        parsed_id = job_id if isinstance(job_id, uuid.UUID) else uuid.UUID(job_id)
+    except ValueError:
+        return None
+    return db.get(TcGenerationJob, parsed_id)
 
 
-def start_job(requester: str, feature_name: str) -> TcJob:
-    with _lock:
-        for job in _jobs.values():
-            if job.requester == requester and job.status == "running":
-                raise JobConflictError(
-                    f"이미 진행 중인 TC 생성 요청이 있습니다 ('{job.feature_name}'). 완료된 후 다시 시도해주세요."
-                )
-        job = TcJob(id=str(uuid.uuid4()), requester=requester, feature_name=feature_name)
-        _jobs[job.id] = job
-        return job
+def finish_job(db: Session, job_id: str | uuid.UUID, *, set_id: str | uuid.UUID, test_case_count: int) -> None:
+    job = get_job(db, job_id)
+    if job is None:
+        return
+    job.status = "done"
+    job.set_id = set_id if isinstance(set_id, uuid.UUID) else uuid.UUID(set_id)
+    job.test_case_count = test_case_count
+    job.updated_at = datetime.datetime.now(datetime.UTC)
+    db.commit()
 
 
-def get_job(job_id: str) -> TcJob | None:
-    with _lock:
-        return _jobs.get(job_id)
+def fail_job(db: Session, job_id: str | uuid.UUID, error: str) -> None:
+    job = get_job(db, job_id)
+    if job is None:
+        return
+    job.status = "failed"
+    job.error = error
+    job.updated_at = datetime.datetime.now(datetime.UTC)
+    db.commit()
 
 
-def finish_job(job_id: str, *, set_id: str, test_case_count: int) -> None:
-    with _lock:
-        job = _jobs[job_id]
-        job.status = "done"
-        job.set_id = set_id
-        job.test_case_count = test_case_count
-
-
-def fail_job(job_id: str, error: str) -> None:
-    with _lock:
-        job = _jobs[job_id]
-        job.status = "failed"
-        job.error = error
+def fail_interrupted_jobs(db: Session) -> int:
+    result = db.execute(
+        update(TcGenerationJob)
+        .where(TcGenerationJob.status == "running")
+        .values(
+            status="failed",
+            error="API 서버 재시작으로 TC 생성 작업이 중단되었습니다. 다시 요청해주세요.",
+            updated_at=datetime.datetime.now(datetime.UTC),
+        )
+    )
+    db.commit()
+    return result.rowcount or 0

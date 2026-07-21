@@ -18,6 +18,7 @@ class TcFolder(Base):
         ForeignKey("tc_folders.id", ondelete="CASCADE"), nullable=True
     )
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default=datetime.datetime.utcnow)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
 
     test_case_sets: Mapped[list["TestCaseSet"]] = relationship(back_populates="folder")
 
@@ -33,6 +34,7 @@ class TestCaseSet(Base):
     source_figma_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     filename: Mapped[str] = mapped_column(String(255))
     uploaded_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default=datetime.datetime.utcnow)
 
     test_cases: Mapped[list["TestCase"]] = relationship(back_populates="test_case_set", cascade="all, delete-orphan")

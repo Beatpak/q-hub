@@ -32,7 +32,6 @@ class RunScope(BaseModel):
 class CreateRunRequest(BaseModel):
     config_id: uuid.UUID
     scope: RunScope
-    triggered_by: str | None = None
 
 
 class RunOut(BaseModel):
