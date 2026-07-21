@@ -14,6 +14,10 @@ docker compose up --build
 - Web: http://localhost:3000
 - API: http://localhost:8000 (문서: http://localhost:8000/docs)
 
+API와 Web은 로컬 개발 시 저장소 루트의 `.env`를 공통으로 사용한다. Google 로그인 전에는
+`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `NEXT_PUBLIC_SUPABASE_URL`,
+`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `ALLOWED_EMAILS`, `CALLBACK_TOKEN`을 실제 값으로 설정한다.
+
 ## Docker 없이 실행
 
 ```bash
@@ -38,6 +42,8 @@ api/        FastAPI (라우터/서비스/모델), Alembic 마이그레이션
 jenkins/    Jenkinsfile 템플릿 (실행 인프라)
 docker-compose.yml
 ```
+
+Google 로그인, Supabase 및 운영 배포 설정은 [DEPLOYMENT.md](./DEPLOYMENT.md)를 참고한다.
 
 ## 구현 단계 (Phase)
 

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type TcFolder = {
   id: string;
@@ -43,16 +43,6 @@ type MoveTarget =
   | { kind: "set"; item: TestCaseSet };
 
 const JOB_STORAGE_KEY = "qhub-tc-generate-job";
-const REQUESTER_STORAGE_KEY = "qhub-requester-id";
-
-function getRequesterId(): string {
-  let id = localStorage.getItem(REQUESTER_STORAGE_KEY);
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem(REQUESTER_STORAGE_KEY, id);
-  }
-  return id;
-}
 
 export default function TestCasesPage() {
   const [sets, setSets] = useState<TestCaseSet[]>([]);
@@ -84,7 +74,7 @@ export default function TestCasesPage() {
   async function loadSets() {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/testcases/sets`, { cache: "no-store" });
+      const res = await authFetch("/testcases/sets");
       if (!res.ok) throw new Error("목록을 불러오지 못했습니다.");
       setSets(await res.json());
       setError(null);
@@ -97,7 +87,7 @@ export default function TestCasesPage() {
 
   async function loadFolders() {
     try {
-      const res = await fetch(`${API_BASE_URL}/testcases/folders`, { cache: "no-store" });
+      const res = await authFetch("/testcases/folders");
       if (res.ok) setFolders(await res.json());
     } catch {
       // 폴더 목록 실패는 치명적이지 않으므로 무시
@@ -129,7 +119,7 @@ export default function TestCasesPage() {
 
       const poll = async () => {
         try {
-          const res = await fetch(`${API_BASE_URL}/testcases/generate/jobs/${jobId}`, { cache: "no-store" });
+          const res = await authFetch(`/testcases/generate/jobs/${jobId}`);
           if (res.status === 404) {
             stopPolling();
             const message = "진행 중인 TC 생성 작업을 찾을 수 없습니다. 입력 내용을 확인한 뒤 다시 시도해주세요.";
@@ -240,7 +230,7 @@ export default function TestCasesPage() {
     const name = newFolderName.trim();
     if (!name) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/testcases/folders`, {
+      const res = await authFetch("/testcases/folders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, parent_id: currentFolder }),
@@ -261,7 +251,7 @@ export default function TestCasesPage() {
     const name = window.prompt("폴더 이름 변경", folder.name)?.trim();
     if (!name || name === folder.name) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/testcases/folders/${folder.id}`, {
+      const res = await authFetch(`/testcases/folders/${folder.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
@@ -286,7 +276,7 @@ export default function TestCasesPage() {
     );
     if (!ok) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/testcases/folders/${folder.id}`, { method: "DELETE" });
+      const res = await authFetch(`/testcases/folders/${folder.id}`, { method: "DELETE" });
       if (!res.ok && res.status !== 204) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail ?? "폴더 삭제에 실패했습니다.");
@@ -303,7 +293,7 @@ export default function TestCasesPage() {
 
   async function handleMoveFolder(folder: TcFolder, newParentId: string | null) {
     try {
-      const res = await fetch(`${API_BASE_URL}/testcases/folders/${folder.id}`, {
+      const res = await authFetch(`/testcases/folders/${folder.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ parent_id: newParentId }),
@@ -321,7 +311,7 @@ export default function TestCasesPage() {
 
   async function handleMoveSet(setId: string, folderId: string | null) {
     try {
-      const res = await fetch(`${API_BASE_URL}/testcases/sets/${setId}/folder`, {
+      const res = await authFetch(`/testcases/sets/${setId}/folder`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ folder_id: folderId }),
@@ -377,7 +367,8 @@ export default function TestCasesPage() {
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const res = await fetch(`${API_BASE_URL}/testcases/upload`, { method: "POST", body: formData });
+      if (currentFolder) formData.append("folder_id", currentFolder);
+      const res = await authFetch("/testcases/upload", { method: "POST", body: formData });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail ?? "업로드에 실패했습니다.");
@@ -396,7 +387,7 @@ export default function TestCasesPage() {
     setGenerating(true);
     setGenError(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/testcases/generate`, {
+      const res = await authFetch("/testcases/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -404,7 +395,6 @@ export default function TestCasesPage() {
           requirement_text: genRequirement,
           figma_url: genFigmaUrl.trim() || null,
           folder_id: currentFolder,
-          requester_id: getRequesterId(),
         }),
       });
       if (!res.ok) {

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { authFetch } from "@/lib/api";
 
 type TestCaseSet = { id: string; name: string; test_case_count: number };
 type TestCase = { id: string; no: number; title: string; depth1: string | null };
@@ -100,43 +100,43 @@ export default function RunPage() {
   const [error, setError] = useState<string | null>(null);
   const [recentRuns, setRecentRuns] = useState<Run[]>([]);
 
-  function loadConfigs() {
-    fetch(`${API_BASE_URL}/run-configs`, { cache: "no-store" })
+  const loadConfigs = useCallback(() => {
+    authFetch("/run-configs")
       .then((r) => r.json())
       .then((d: RunConfig[]) => {
         setConfigs(d);
-        if (d.length > 0 && !configId) setConfigId(d[0].id);
+        if (d.length > 0) setConfigId((current) => current || d[0].id);
       });
-  }
+  }, []);
 
-  function loadRecentRuns() {
-    fetch(`${API_BASE_URL}/runs`, { cache: "no-store" })
+  const loadRecentRuns = useCallback(() => {
+    authFetch("/runs")
       .then((r) => r.json())
       .then((d: Run[]) => setRecentRuns(d.slice(0, 5)));
-  }
+  }, []);
 
   useEffect(() => {
     loadConfigs();
     loadRecentRuns();
-    fetch(`${API_BASE_URL}/testcases/sets`, { cache: "no-store" })
+    authFetch("/testcases/sets")
       .then((r) => r.json())
       .then((d: TestCaseSet[]) => {
         setSets(d);
         if (d.length > 0) setSetId(d[0].id);
       });
-  }, []);
+  }, [loadConfigs, loadRecentRuns]);
 
   useEffect(() => {
     if (!setId) return;
     setSelectedTcIds(new Set());
-    fetch(`${API_BASE_URL}/testcases/sets/${setId}`, { cache: "no-store" })
+    authFetch(`/testcases/sets/${setId}`)
       .then((r) => r.json())
       .then((d: { test_cases: TestCase[] }) => setTestCases(d.test_cases));
   }, [setId]);
 
   async function handleCreateConfig() {
     const env_vars = Object.fromEntries(envVars.filter(([k]) => k.trim() !== ""));
-    const res = await fetch(`${API_BASE_URL}/run-configs`, {
+    const res = await authFetch("/run-configs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...newConfig, env_vars }),
@@ -161,10 +161,10 @@ export default function RunPage() {
           ? { set_ids: [setId], test_case_ids: [], tags: [] }
           : { set_ids: [], test_case_ids: Array.from(selectedTcIds), tags: [] };
 
-      const res = await fetch(`${API_BASE_URL}/runs`, {
+      const res = await authFetch("/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config_id: configId, scope, triggered_by: "web-user" }),
+        body: JSON.stringify({ config_id: configId, scope }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));

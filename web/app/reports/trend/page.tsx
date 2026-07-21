@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type TrendResponse = {
   series: { date: string; pass: number; fail: number }[];
@@ -19,7 +19,7 @@ export default function TrendReportPage() {
     from.setDate(from.getDate() - days);
     const fmt = (d: Date) => d.toISOString().slice(0, 10);
 
-    fetch(`${API_BASE_URL}/reports/run-trend?from=${fmt(from)}&to=${fmt(to)}`, { cache: "no-store" })
+    authFetch(`/reports/run-trend?from=${fmt(from)}&to=${fmt(to)}`)
       .then((r) => r.json())
       .then(setData);
   }, [days]);

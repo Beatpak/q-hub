@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type TestCase = {
   id: string;
@@ -65,8 +65,8 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
     setSaving(true);
     setEditError(null);
     try {
-      const res = await fetch(
-        `${API_BASE_URL}/testcases/sets/${params.setId}/cases/${editing.id}`,
+      const res = await authFetch(
+        `/testcases/sets/${params.setId}/cases/${editing.id}`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -93,7 +93,7 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
     async function load() {
       setLoading(true);
       try {
-        const res = await fetch(`${API_BASE_URL}/testcases/sets/${params.setId}`, { cache: "no-store" });
+        const res = await authFetch(`/testcases/sets/${params.setId}`);
         if (!res.ok) throw new Error("상세 정보를 불러오지 못했습니다.");
         setData(await res.json());
         setError(null);
@@ -185,12 +185,22 @@ export default function TestCaseSetDetailPage({ params }: { params: { setId: str
           )}
         </p>
         </div>
-        <a
-          href={`${API_BASE_URL}/testcases/sets/${params.setId}/csv`}
+        <button
+          onClick={async () => {
+            const response = await authFetch(`/testcases/sets/${params.setId}/csv`);
+            if (!response.ok) return;
+            const blob = await response.blob();
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = data.filename;
+            link.click();
+            URL.revokeObjectURL(url);
+          }}
           className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
         >
           CSV 다운로드
-        </a>
+        </button>
       </div>
 
       <div className="mb-4 flex flex-wrap gap-2">

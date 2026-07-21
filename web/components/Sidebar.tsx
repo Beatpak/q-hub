@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 
 type NavItem = {
   label: string;
@@ -48,6 +49,18 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
 export function Sidebar() {
   const pathname = usePathname();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ 리포트: true });
+  const [email, setEmail] = useState("");
+
+  useEffect(() => {
+    createClient().auth.getUser().then(({ data }) => setEmail(data.user?.email ?? ""));
+  }, []);
+
+  if (pathname === "/login" || pathname === "/unauthorized" || pathname.startsWith("/auth/")) return null;
+
+  async function signOut() {
+    await createClient().auth.signOut();
+    window.location.href = "/login";
+  }
 
   return (
     <aside className="w-60 shrink-0 border-r border-[var(--border)] bg-[var(--background)] p-3">
@@ -77,6 +90,10 @@ export function Sidebar() {
           )
         )}
       </nav>
+      <div className="mt-6 border-t border-[var(--border)] px-2 pt-4">
+        <div className="truncate text-xs text-[var(--muted)]" title={email}>{email}</div>
+        <button onClick={signOut} className="mt-2 text-xs text-[var(--muted)] hover:text-[var(--foreground)]">로그아웃</button>
+      </div>
     </aside>
   );
 }

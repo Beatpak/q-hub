@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type CoverageItem = {
   depth1: string;
@@ -38,7 +38,7 @@ export default function CoverageReportPage() {
 
   useEffect(() => {
     setLoading(true);
-    fetch(`${API_BASE_URL}/reports/coverage/compare?baseline=${baseline}`, { cache: "no-store" })
+    authFetch(`/reports/coverage/compare?baseline=${baseline}`)
       .then((r) => r.json())
       .then(setData)
       .finally(() => setLoading(false));

@@ -16,5 +16,6 @@ class Schedule(Base):
     config_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("run_configs.id"))
     scope: Mapped[dict] = mapped_column(JSONB, default=dict)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
 
     config: Mapped["RunConfig"] = relationship()

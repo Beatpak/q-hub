@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type Run = {
   id: string;
@@ -43,8 +43,8 @@ export default function RunDetailPage({ params }: { params: { runId: string } })
 
   useEffect(() => {
     Promise.all([
-      fetch(`${API_BASE_URL}/runs/${params.runId}`, { cache: "no-store" }).then((r) => r.json()),
-      fetch(`${API_BASE_URL}/runs/${params.runId}/results`, { cache: "no-store" }).then((r) => r.json()),
+      authFetch(`/runs/${params.runId}`).then((r) => r.json()),
+      authFetch(`/runs/${params.runId}/results`).then((r) => r.json()),
     ])
       .then(([runData, resultsData]) => {
         setRun(runData);
@@ -121,10 +121,10 @@ export default function RunDetailPage({ params }: { params: { runId: string } })
                               <div className="mb-1 text-xs font-medium text-[var(--muted)]">스크린샷</div>
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img
-                                src={`${API_BASE_URL}${r.screenshot_url}`}
+                                src={r.screenshot_url}
                                 alt={`${r.test_case_title} 실패 스크린샷`}
                                 className="cursor-zoom-in rounded-md border border-[var(--border)]"
-                                onClick={() => setLightbox(`${API_BASE_URL}${r.screenshot_url}`)}
+                                onClick={() => setLightbox(r.screenshot_url)}
                               />
                             </div>
                           )}

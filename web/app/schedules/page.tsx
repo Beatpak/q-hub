@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { API_BASE_URL } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 type RunConfig = { id: string; name: string };
 type Schedule = {
@@ -32,20 +32,20 @@ export default function SchedulesPage() {
   const [error, setError] = useState<string | null>(null);
 
   function loadSchedules() {
-    fetch(`${API_BASE_URL}/schedules`, { cache: "no-store" })
+    authFetch("/schedules")
       .then((r) => r.json())
       .then(setSchedules);
   }
 
   useEffect(() => {
     loadSchedules();
-    fetch(`${API_BASE_URL}/run-configs`, { cache: "no-store" })
+    authFetch("/run-configs")
       .then((r) => r.json())
       .then((d: RunConfig[]) => {
         setConfigs(d);
         if (d.length > 0) setForm((f) => ({ ...f, configId: d[0].id }));
       });
-    fetch(`${API_BASE_URL}/testcases/sets`, { cache: "no-store" })
+    authFetch("/testcases/sets")
       .then((r) => r.json())
       .then((d: TestCaseSet[]) => {
         setSets(d);
@@ -57,7 +57,7 @@ export default function SchedulesPage() {
     setError(null);
     const cron = form.cronPreset === "custom" ? form.cronCustom : form.cronPreset;
     try {
-      const res = await fetch(`${API_BASE_URL}/schedules`, {
+      const res = await authFetch("/schedules", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -81,7 +81,7 @@ export default function SchedulesPage() {
   }
 
   async function handleToggle(s: Schedule) {
-    await fetch(`${API_BASE_URL}/schedules/${s.id}`, {
+    await authFetch(`/schedules/${s.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -96,7 +96,7 @@ export default function SchedulesPage() {
   }
 
   async function handleDelete(id: string) {
-    await fetch(`${API_BASE_URL}/schedules/${id}`, { method: "DELETE" });
+    await authFetch(`/schedules/${id}`, { method: "DELETE" });
     loadSchedules();
   }
 

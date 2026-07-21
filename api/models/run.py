@@ -17,6 +17,7 @@ class RunConfig(Base):
     env_vars: Mapped[dict] = mapped_column(JSONB, default=dict)
     framework: Mapped[str] = mapped_column(String(50))  # playwright-pytest | maestro
     jenkins_job_name: Mapped[str] = mapped_column(String(255))
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
 
 
 class Run(Base):
@@ -32,6 +33,7 @@ class Run(Base):
     started_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     triggered_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default=datetime.datetime.utcnow)
 
     config: Mapped["RunConfig"] = relationship()
