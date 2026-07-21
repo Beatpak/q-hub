@@ -77,6 +77,7 @@ class TcGenerateIn(BaseModel):
     feature_name: str
     requirement_text: str
     figma_url: str | None = None
+    folder_id: uuid.UUID | None = None
     created_by: str | None = None
     requester_id: str | None = None
 

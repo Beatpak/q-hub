@@ -60,9 +60,19 @@ async def upload_test_case_csv(
     )
 
 
-def _save_parsed_set(db: Session, *, name, filename, parsed, uploaded_by, source_figma_url=None) -> TestCaseSetOut:
+def _save_parsed_set(
+    db: Session,
+    *,
+    name,
+    filename,
+    parsed,
+    uploaded_by,
+    source_figma_url=None,
+    folder_id=None,
+) -> TestCaseSetOut:
     tc_set = TestCaseSet(
         name=name,
+        folder_id=folder_id,
         source_figma_url=source_figma_url or parsed.source_figma_url,
         filename=filename,
         uploaded_by=uploaded_by,
@@ -111,6 +121,7 @@ def _run_tc_generation(
     requirement_text: str,
     figma_url: str | None,
     created_by: str | None,
+    folder_id: uuid.UUID | None,
 ):
     try:
         generated = generate_tc_csv(feature_name, requirement_text, figma_url)
@@ -128,6 +139,7 @@ def _run_tc_generation(
                 parsed=parsed,
                 uploaded_by=created_by,
                 source_figma_url=figma_url,
+                folder_id=folder_id,
             )
         finally:
             db.close()
@@ -139,12 +151,18 @@ def _run_tc_generation(
 
 
 @router.post("/generate", response_model=TcGenerateJobOut, status_code=202)
-def generate_test_cases(payload: TcGenerateIn, background_tasks: BackgroundTasks):
+def generate_test_cases(
+    payload: TcGenerateIn,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     feature_name = payload.feature_name.strip()
     if not feature_name:
         raise HTTPException(status_code=400, detail="기능명을 입력해주세요.")
     if not payload.requirement_text.strip():
         raise HTTPException(status_code=400, detail="요구사항을 입력해주세요.")
+    if payload.folder_id is not None and db.get(TcFolder, payload.folder_id) is None:
+        raise HTTPException(status_code=404, detail="선택한 폴더를 찾을 수 없습니다.")
 
     requester = (payload.requester_id or payload.created_by or "anonymous").strip() or "anonymous"
     try:
@@ -159,6 +177,7 @@ def generate_test_cases(payload: TcGenerateIn, background_tasks: BackgroundTasks
         payload.requirement_text,
         payload.figma_url,
         payload.created_by,
+        payload.folder_id,
     )
     return _job_out(job)
 
