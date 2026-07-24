@@ -5,6 +5,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# 로컬 실행자(playwright-pytest)용 브라우저. 바인드 마운트(/app)에 가려지지 않는 경로 사용.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN playwright install --with-deps chromium
+
 COPY . .
 
 EXPOSE 8000

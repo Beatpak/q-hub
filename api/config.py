@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     tc_generation_model: str = "claude-opus-4-8"
     figma_token: str | None = None
 
+    local_run_timeout_sec: int = 1800
+
     jenkins_url: str | None = None
     jenkins_user: str | None = None
     jenkins_token: str | None = None

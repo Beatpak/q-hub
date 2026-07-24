@@ -1,4 +1,3 @@
-import datetime
 import json
 import secrets
 import uuid
@@ -14,6 +13,7 @@ from db import get_db
 from models import Run, RunConfig, RunResult, TestCase
 from schemas.run import CreateRunRequest, RunConfigIn, RunConfigOut, RunOut
 from schemas.run_result import RunResultOut
+from services.result_ingest import ingest_summary
 from services.run_trigger import trigger_run
 from services.artifact_store import ArtifactStore, ArtifactStoreError
 
@@ -25,6 +25,7 @@ run_configs_router = APIRouter(prefix="/run-configs", tags=["run-configs"])
 def _run_to_out(run: Run) -> RunOut:
     out = RunOut.model_validate(run)
     out.config_name = run.config.name if run.config else None
+    out.executor = run.config.executor if run.config else None
     return out
 
 
@@ -137,24 +138,7 @@ async def run_callback(
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         saved_screenshots[safe_name] = object_path
 
-    for r in data.get("results", []):
-        raw_path = r.get("screenshot_path")
-        screenshot_rel = saved_screenshots.get(PurePath(raw_path).name) if raw_path else None
-        db.add(
-            RunResult(
-                run_id=run.id,
-                test_case_id=r["test_case_id"],
-                status=r["status"],
-                duration_ms=r.get("duration_ms"),
-                error_log=r.get("error_log"),
-                screenshot_path=screenshot_rel,
-            )
-        )
-
-    run.status = "passed" if data.get("status") == "passed" else "failed"
-    run.finished_at = datetime.datetime.now(datetime.UTC)
-    if run.started_at is None:
-        run.started_at = run.created_at
+    ingest_summary(db, run, data, saved_screenshots)
     db.commit()
     return {"ok": True}
 

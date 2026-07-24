@@ -11,17 +11,20 @@ type RunConfig = {
   base_url: string;
   env_vars: Record<string, string>;
   framework: string;
-  jenkins_job_name: string;
+  executor: string;
+  jenkins_job_name: string | null;
 };
 type Run = {
   id: string;
   config_id: string;
   config_name: string | null;
+  executor: string | null;
   scope: { set_ids: string[]; test_case_ids: string[]; tags: string[] };
   trigger_type: string;
   jenkins_build_number: number | null;
   jenkins_queue_id: number | null;
   status: string;
+  error_message: string | null;
   created_at: string;
 };
 
@@ -86,6 +89,7 @@ export default function RunPage() {
     name: "",
     base_url: "",
     framework: "playwright-pytest" as (typeof FRAMEWORKS)[number],
+    executor: "local" as "local" | "jenkins",
     jenkins_job_name: "",
   });
   const [envVars, setEnvVars] = useState<[string, string][]>([]);
@@ -139,14 +143,18 @@ export default function RunPage() {
     const res = await authFetch("/run-configs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...newConfig, env_vars }),
+      body: JSON.stringify({
+        ...newConfig,
+        jenkins_job_name: newConfig.executor === "jenkins" ? newConfig.jenkins_job_name : null,
+        env_vars,
+      }),
     });
     if (res.ok) {
       const created: RunConfig = await res.json();
       loadConfigs();
       setConfigId(created.id);
       setShowNewConfig(false);
-      setNewConfig({ name: "", base_url: "", framework: "playwright-pytest", jenkins_job_name: "" });
+      setNewConfig({ name: "", base_url: "", framework: "playwright-pytest", executor: "local", jenkins_job_name: "" });
       setEnvVars([]);
     }
   }
@@ -210,7 +218,10 @@ export default function RunPage() {
 
           {selectedConfig && !showNewConfig && (
             <div className="mt-3 rounded-md bg-[var(--surface)] p-3 text-xs text-[var(--muted)]">
-              <div>Jenkins Job: {selectedConfig.jenkins_job_name}</div>
+              <div>실행자: {selectedConfig.executor === "jenkins" ? "Jenkins" : "로컬"}</div>
+              {selectedConfig.executor === "jenkins" && (
+                <div>Jenkins Job: {selectedConfig.jenkins_job_name}</div>
+              )}
               <div>env: {JSON.stringify(selectedConfig.env_vars)}</div>
             </div>
           )}
@@ -238,12 +249,22 @@ export default function RunPage() {
                   <option key={f} value={f}>{f}</option>
                 ))}
               </select>
-              <input
+              <select
                 className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm"
-                placeholder="Jenkins Job 이름 (예: qa-web-e2e)"
-                value={newConfig.jenkins_job_name}
-                onChange={(e) => setNewConfig((c) => ({ ...c, jenkins_job_name: e.target.value }))}
-              />
+                value={newConfig.executor}
+                onChange={(e) => setNewConfig((c) => ({ ...c, executor: e.target.value as "local" | "jenkins" }))}
+              >
+                <option value="local">로컬 (API 서버에서 직접 실행)</option>
+                <option value="jenkins">Jenkins</option>
+              </select>
+              {newConfig.executor === "jenkins" && (
+                <input
+                  className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm"
+                  placeholder="Jenkins Job 이름 (예: qa-web-e2e)"
+                  value={newConfig.jenkins_job_name}
+                  onChange={(e) => setNewConfig((c) => ({ ...c, jenkins_job_name: e.target.value }))}
+                />
+              )}
               <EnvVarsEditor value={envVars} onChange={setEnvVars} />
               <button
                 type="button"
@@ -326,7 +347,7 @@ export default function RunPage() {
               <tr>
                 <th className="px-3 py-2 font-medium">설정</th>
                 <th className="px-3 py-2 font-medium">트리거</th>
-                <th className="px-3 py-2 font-medium">Jenkins Queue/Build</th>
+                <th className="px-3 py-2 font-medium">실행자</th>
                 <th className="px-3 py-2 font-medium">상태</th>
                 <th className="px-3 py-2 font-medium">요청 시각</th>
               </tr>
@@ -337,7 +358,9 @@ export default function RunPage() {
                   <td className="px-3 py-2">{r.config_name}</td>
                   <td className="px-3 py-2">{r.trigger_type}</td>
                   <td className="px-3 py-2 text-[var(--muted)]">
-                    {r.jenkins_build_number ?? r.jenkins_queue_id ?? "-"}
+                    {r.executor === "jenkins"
+                      ? `Jenkins ${r.jenkins_build_number ?? r.jenkins_queue_id ?? "-"}`
+                      : "로컬"}
                   </td>
                   <td className="px-3 py-2">
                     <span
@@ -351,6 +374,11 @@ export default function RunPage() {
                     >
                       {r.status}
                     </span>
+                    {r.status === "error" && r.error_message && (
+                      <div className="mt-1 max-w-xs text-xs text-red-600 dark:text-red-400" title={r.error_message}>
+                        {r.error_message.length > 80 ? `${r.error_message.slice(0, 80)}…` : r.error_message}
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-[var(--muted)]">{new Date(r.created_at).toLocaleString("ko-KR")}</td>
                 </tr>

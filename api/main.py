@@ -8,6 +8,7 @@ from config import settings
 from db import SessionLocal
 from routers import auth as auth_router
 from routers import dashboard, reports, runs, schedules, scripts, testcases
+from services import local_executor
 from services.run_poller import poll_pending_runs
 from services import scheduler as scheduler_service
 from services.tc_jobs import fail_interrupted_jobs
@@ -62,6 +63,7 @@ def _validate_and_recover():
         fail_interrupted_jobs(db)
     finally:
         db.close()
+    local_executor.sweep_orphaned_runs()
 
 
 async def _run_poll_loop():

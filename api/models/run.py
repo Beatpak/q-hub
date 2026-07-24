@@ -16,7 +16,8 @@ class RunConfig(Base):
     base_url: Mapped[str] = mapped_column(String(1024))
     env_vars: Mapped[dict] = mapped_column(JSONB, default=dict)
     framework: Mapped[str] = mapped_column(String(50))  # playwright-pytest | maestro
-    jenkins_job_name: Mapped[str] = mapped_column(String(255))
+    executor: Mapped[str] = mapped_column(String(20), default="local", server_default="local")  # local | jenkins
+    jenkins_job_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
 
 
@@ -30,6 +31,7 @@ class Run(Base):
     jenkins_build_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     jenkins_queue_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|running|passed|failed|error
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     triggered_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
