@@ -38,8 +38,12 @@ class Settings(BaseSettings):
         return {email.strip().lower() for email in self.allowed_emails.split(",") if email.strip()}
 
     def is_email_allowed(self, email: str) -> bool:
+        rules = self.allowed_email_set
+        # "*" 단독 규칙이면 인증(JWT 검증)만 통과하면 모든 Google 계정을 허용한다.
+        if "*" in rules:
+            return True
         normalized = email.strip().lower()
-        for rule in self.allowed_email_set:
+        for rule in rules:
             if rule.startswith("*@"):
                 if normalized.endswith(rule[1:]):
                     return True
